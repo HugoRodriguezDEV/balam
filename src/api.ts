@@ -28,6 +28,7 @@ export type Profile = {
   target: Target
   read_only: boolean
   critical: boolean
+  history: boolean
   team: SharedProfile | null
 }
 export type Change = { shared: SharedProfile; is_new: boolean; server_changed: boolean; weakens: boolean }
@@ -35,17 +36,54 @@ export type Team = { path: string | null; changes: Change[]; error: string | nul
 export type Connection =
   | { status: 'connected'; encrypted: boolean | null }
   | { status: 'needs-password'; reason: string | null }
-export type Table = { schema: string; name: string }
+export type TableRef = { schema: string; name: string }
+export type Table = TableRef & { view: boolean }
+export type Column = { schema: string; table: string; name: string; kind: string; nullable: boolean }
+export type RoutineKind = 'function' | 'procedure' | 'trigger'
+export type Routine = { id: string; schema: string; name: string; signature: string; kind: RoutineKind }
 export type QueryResult = {
   columns: string[]
+  kinds: string[]
   rows: (string | null)[][]
   rows_affected: number
   truncated: boolean
 }
 export type Risk = 'read' | 'write' | 'destructive' | 'unknown'
-export type Question = { status: 'needs-confirmation'; token: number; risk: Risk; type_name: string | null }
+export type Question = { status: 'needs-confirmation'; token: number; risk: Risk; type_name: string | null; commits: boolean; sql: string }
 export type Execution = ({ status: 'done' } & QueryResult) | Question
 export type Confirmation = { token: number; typed: string }
+
+export type Transaction = { state: 'none' | 'open' | 'failed'; seconds: number; manual: boolean }
+
+export type Cell = null | string | { binary: string }
+export type Op = 'equals' | 'contains' | 'greater' | 'less' | 'null' | 'not-null'
+export type Filter = { column: string; op: Op; value: string }
+export type Sort = { column: string; desc: boolean }
+export type PageRequest = { table: TableRef; filters: Filter[]; sort: Sort[]; limit: number; offset: number }
+export type GridColumn = { name: string; kind: string; nullable: boolean; key: boolean; editable: boolean }
+export type Page = { columns: GridColumn[]; rows: Cell[][]; more: boolean; read_only_reason: string | null }
+export type Values = Record<string, Cell>
+export type Edit =
+  | { type: 'insert'; values: Values }
+  | { type: 'update'; old: Values; new: Values }
+  | { type: 'delete'; old: Values }
+export type Applied = { status: 'done' } | Question | { status: 'conflict'; index: number; current: Cell[] | null }
+
+export type Format = { format: 'csv'; separator: string; neutralize: boolean } | { format: 'json' }
+export type Source =
+  | { type: 'visible'; result: QueryResult }
+  | { type: 'query'; sql: string }
+  | { type: 'table'; request: PageRequest }
+export type Entry = {
+  id: number
+  sql: string
+  profile: string
+  environment: Environment
+  at: number
+  ms: number
+  outcome: 'ok' | 'error' | 'cancelled'
+}
+export type Favorite = { id: number; name: string; folder: string; sql: string; profile_id: string | null }
 
 export const listProfiles = () => invoke<Profile[]>('profiles')
 export const saveProfile = (profile: Profile, password: string | null) =>
@@ -56,6 +94,28 @@ export const testConnection = (profile: Profile, password: string | null) =>
   invoke<Connection>('test_connection', { profile, password })
 export const disconnect = () => invoke<void>('disconnect')
 export const listTables = () => invoke<Table[]>('tables')
+export const listDatabases = () => invoke<string[]>('databases')
+export const listColumns = (table: TableRef | null) => invoke<Column[]>('columns', { table })
+export const listRoutines = () => invoke<Routine[]>('routines')
+export const getDefinition = (kind: RoutineKind, id: string) => invoke<string>('definition', { kind, id })
+export const switchDatabase = (name: string) => invoke<void>('use_database', { name })
+export const cancel = () => invoke<boolean>('cancel')
+export const getTransaction = () => invoke<Transaction>('transaction')
+export const setManual = (manual: boolean) => invoke<void>('set_manual', { manual })
+export const commit = () => invoke<void>('commit')
+export const rollback = () => invoke<void>('rollback')
+export const getPage = (request: PageRequest) => invoke<Page>('page', { request })
+export const applyEdits = (table: TableRef, edits: Edit[], confirmation: Confirmation | null) =>
+  invoke<Applied>('apply_edits', { table, edits, confirmation })
+export const exportData = (source: Source, format: Format) => invoke<number | null>('export_data', { source, format })
+export const getHistory = (environment: Environment | null, search: string) =>
+  invoke<{ entries: Entry[]; days: number }>('history', { environment, search })
+export const setHistoryDays = (days: number) => invoke<void>('set_history_days', { days })
+export const forgetHistory = (id: number | null, environment: Environment | null) =>
+  invoke<void>('forget_history', { id, environment })
+export const listFavorites = (profileId: string) => invoke<Favorite[]>('favorites', { profileId })
+export const saveFavorite = (favorite: Favorite) => invoke<void>('save_favorite', { favorite })
+export const deleteFavorite = (id: number) => invoke<void>('delete_favorite', { id })
 export const execute = (sql: string, confirmation: Confirmation | null) =>
   invoke<Execution>('execute', { sql, confirmation })
 export const allowWrites = (typed: string) => invoke<void>('allow_writes', { typed })
@@ -81,3 +141,5 @@ export const describeTarget = (t: Target) =>
   t.engine === 'sqlite' ? t.path : `${t.database} en ${t.host}:${t.port}`
 /** Igual que `Target::database_name` en el núcleo, que es quien decide. */
 export const databaseName = (t: Target) => (t.engine === 'sqlite' ? t.path.split(/[\\/]/).pop()! : t.database)
+
+export const describeSize = (n: number, one: string, many: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? one : many}`

@@ -1,0 +1,125 @@
+import { useEffect, useMemo, useState } from 'react'
+import * as api from './api'
+import { Icon } from './design/Icon'
+
+type Props = {
+  engine: api.Engine
+  database: string
+  tables: api.Table[]
+  busy: boolean
+  onRefresh: () => void
+  onDatabase: (name: string) => void
+  onOpen: (t: api.Table) => void
+  onText: (sql: string) => void
+  onError: (e: unknown) => void
+}
+
+const KINDS: Record<api.RoutineKind, string> = { function: 'Funciones', procedure: 'Procedimientos', trigger: 'Triggers' }
+const LIMIT = 500
+
+export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase, onOpen, onText, onError }: Props) {
+  const [filter, setFilter] = useState('')
+  const [databases, setDatabases] = useState<string[]>([])
+  const [routines, setRoutines] = useState<api.Routine[]>([])
+  const [routinesError, setRoutinesError] = useState('')
+
+  useEffect(() => {
+    api.listDatabases().then(setDatabases).catch(() => setDatabases([]))
+    setRoutinesError('')
+    api.listRoutines().then(setRoutines).catch((e) => { setRoutines([]); setRoutinesError(String(e)) })
+  }, [tables])
+
+  const wanted = filter.trim().toLowerCase()
+  const schemas = useMemo(() => {
+    const groups = new Map<string, api.Table[]>()
+    for (const t of tables) {
+      if (!t.name.toLowerCase().includes(wanted)) continue
+      const group = groups.get(t.schema)
+      if (group) group.push(t)
+      else groups.set(t.schema, [t])
+    }
+    return [...groups]
+  }, [tables, wanted])
+  const found = routines.filter((r) => r.name.toLowerCase().includes(wanted))
+
+  return (
+    <nav aria-label="Explorador">
+      <div className="explorer-top">
+        {databases.length > 0 && (
+          <select aria-label="Base de datos" value={database} disabled={busy} onChange={(e) => onDatabase(e.target.value)}>
+            {!databases.includes(database) && <option>{database}</option>}
+            {databases.map((d) => <option key={d}>{d}</option>)}
+          </select>
+        )}
+        <div className="search">
+          <input type="search" aria-label="Filtrar objetos" placeholder="Filtrar objetos" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <button className="square" onClick={onRefresh} disabled={busy} aria-label="Actualizar" title="Actualizar"><Icon name="refresh" /></button>
+        </div>
+      </div>
+      <div className="tree">
+        {schemas.map(([schema, items]) => (
+          <section key={schema}>
+            <h2 title={schema}>{schema}</h2>
+            <ul>{items.slice(0, LIMIT).map((t) => <TableItem key={t.name} table={t} onOpen={onOpen} />)}</ul>
+            {items.length > LIMIT && <p className="hint">Hay {items.length - LIMIT} más. Escribe en el filtro para encontrarlas.</p>}
+          </section>
+        ))}
+        {schemas.length === 0 && <p className="empty">{tables.length ? 'Ninguna tabla coincide.' : 'Esta base no tiene tablas que puedas ver.'}</p>}
+        {(Object.keys(KINDS) as api.RoutineKind[])
+          // SQLite solo tiene triggers.
+          .filter((kind) => engine !== 'sqlite' || kind === 'trigger')
+          .map((kind) => {
+            const items = found.filter((r) => r.kind === kind)
+            return items.length > 0 && (
+              <details key={kind}>
+                <summary>{KINDS[kind]} ({items.length})</summary>
+                <ul>
+                  {items.slice(0, LIMIT).map((r) => (
+                    <li key={`${r.schema}.${r.id}.${r.signature}`}>
+                      <button
+                        title={kind === 'trigger' ? `${r.name} en ${r.signature}` : `${r.schema}.${r.name}(${r.signature})`}
+                        onClick={() => api.getDefinition(r.kind, r.id).then(onText).catch(onError)}
+                      >
+                        <Icon name={kind === 'trigger' ? 'trigger' : 'function'} />
+                        <span>{r.name}<small> {kind === 'trigger' ? r.signature : `(${r.signature})`}</small></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )
+          })}
+        {routinesError && <p className="error">No se pudieron leer las funciones: {routinesError}</p>}
+      </div>
+    </nav>
+  )
+}
+
+function TableItem({ table, onOpen }: { table: api.Table; onOpen: (t: api.Table) => void }) {
+  const [open, setOpen] = useState(false)
+  const [columns, setColumns] = useState<api.Column[] | null>(null)
+  const [error, setError] = useState('')
+
+  function toggle() {
+    setOpen(!open)
+    if (open) return
+    setError('')
+    api.listColumns({ schema: table.schema, name: table.name }).then(setColumns).catch((e) => setError(String(e)))
+  }
+
+  return (
+    <li className="table-item">
+      <button className="square twist" aria-expanded={open} aria-label={`Columnas de ${table.name}`} onClick={toggle}><Icon name="expand" /></button>
+      <button onClick={() => onOpen(table)} title={`Abrir ${table.name}`}><Icon name={table.view ? 'view' : 'table'} /><span>{table.name}</span></button>
+      {open && (
+        <ul className="columns">
+          {error && <li className="error">{error}</li>}
+          {columns?.length === 0 && <li>Tu usuario no puede ver sus columnas.</li>}
+          {columns?.map((c) => (
+            <li key={c.name} title={`${c.name} ${c.kind}`}><span>{c.name}</span> <small>{c.kind}{c.nullable ? '' : ' · no nulo'}</small></li>
+          ))}
+        </ul>
+      )}
+    </li>
+  )
+}

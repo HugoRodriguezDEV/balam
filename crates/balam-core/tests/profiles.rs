@@ -62,6 +62,7 @@ fn profile(host: &str) -> Profile {
         }),
         read_only: true,
         critical: true,
+        history: true,
         team: None,
     }
 }

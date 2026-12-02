@@ -1,5 +1,10 @@
 //! Núcleo de Balam, independiente de la interfaz.
 
+pub mod catalog;
+mod conn;
+pub mod export;
+pub mod grid;
+pub mod library;
 pub mod policy;
 pub mod profiles;
 pub mod session;
@@ -7,8 +12,9 @@ pub mod sharing;
 
 use serde::{Deserialize, Serialize};
 
+pub use conn::{Canceller, MAX_ROWS, QueryResult};
 pub use policy::Risk;
-pub use session::{Confirmation, Execution, Guard, MAX_ROWS, QueryResult, Session, Table};
+pub use session::{Confirmation, Execution, Guard, Session, Transaction, TxState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -28,6 +34,16 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("El archivo no tiene el formato esperado: {0}")]
     Format(#[from] serde_json::Error),
+}
+
+impl Error {
+    /// Código SQLSTATE del servidor, si lo hay.
+    pub(crate) fn code(&self) -> Option<String> {
+        match self {
+            Self::Database(sqlx::Error::Database(e)) => e.code().map(|c| c.into_owned()),
+            _ => None,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

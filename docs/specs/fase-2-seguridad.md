@@ -88,7 +88,7 @@ Pendiente para la fase 4, junto con los túneles: probar con una VPN real y dete
 - [x] La instalación nueva arranca sin perfiles, historial ni servidores de ejemplo.
 - [x] Perfiles, historial y respaldos se guardan fuera de la carpeta del proyecto, con permisos solo para el usuario.
 - [x] Una prueba registra las conexiones de red de la app: solo aparecen los servidores configurados por el usuario.
-- [ ] (Falta la primera ejecución de `release.yml`.) Los instaladores se compilan en CI, no en la computadora de una persona, y CI falla si contienen rutas personales.
+- [x] Los instaladores se compilan en CI, no en la computadora de una persona, y CI falla si contienen rutas personales.
 - [x] CI busca secretos en cada PR y `.gitignore` excluye perfiles, llaves, bases y respaldos.
 - [x] Las pruebas, capturas y ejemplos usan solo datos inventados.
 - [x] Los logs no incluyen contraseñas, filas ni el texto de las consultas.

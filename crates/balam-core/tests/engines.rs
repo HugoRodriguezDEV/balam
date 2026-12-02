@@ -121,7 +121,10 @@ async fn exercise(config: Target, binary: &str) {
         "{error}"
     );
     assert!(
-        s.tables()
+        s.catalog()
+            .await
+            .unwrap()
+            .tables()
             .await
             .unwrap()
             .iter()
@@ -184,6 +187,7 @@ async fn protections(target: Target) {
         token,
         risk,
         type_name,
+        ..
     } = s.execute(delete, None).await.unwrap()
     else {
         panic!("se ejecutó sin preguntar")

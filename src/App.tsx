@@ -1,13 +1,21 @@
-import { MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql'
+import { MySQL, PostgreSQL, SQLite, sql as sqlLanguage, type SQLNamespace } from '@codemirror/lang-sql'
 import { Prec } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import CodeMirror from '@uiw/react-codemirror'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './api'
-import { ConfirmDialog } from './design/Dialog'
+import { ConfirmDialog, Dialog } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
+import { Tabs } from './design/Tabs'
+import { Toast, type Message } from './design/Toast'
 import { editorTheme } from './editorTheme'
+import { Explorer } from './Explorer'
+import { ExportDialog } from './ExportDialog'
+import { formatSql } from './format'
+import { Grid } from './Grid'
+import { FavoritesDialog, HistoryDialog } from './Library'
 import { Profiles } from './Profiles'
 import { Results } from './Results'
 import { SettingsButton } from './Settings'
@@ -15,14 +23,15 @@ import { Splitter } from './Splitter'
 
 const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite }
 const RUN_KEY = navigator.platform.startsWith('Mac') ? '⌘ ↵' : 'Ctrl ↵'
-const count = (n: number, one: string, many: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? one : many}`
+const QUERY = 'query'
+const NO_TX: api.Transaction = { state: 'none', seconds: 0, manual: false }
+const tabId = (t: api.Table) => `${t.schema}.${t.name}`
 
-type Pending = api.Question & { sql: string }
-
+type Asked = api.Question & { answer: (c: api.Confirmation | null) => void }
 const QUESTIONS: Record<api.Risk, string> = {
   read: 'Confirmar',
-  write: 'Esta consulta escribe datos',
-  destructive: 'Esta consulta puede borrar o cambiar muchos datos',
+  write: 'Esto escribe datos',
+  destructive: 'Esto puede borrar o cambiar muchos datos',
   unknown: 'Balam no pudo analizar esta consulta',
 }
 
@@ -31,20 +40,34 @@ export function App() {
   const [encrypted, setEncrypted] = useState<boolean | null>(null)
   const [readOnly, setReadOnly] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [asked, setAsked] = useState<Asked | null>(null)
+  const [leaving, setLeaving] = useState<(() => void) | null>(null)
   const [tables, setTables] = useState<api.Table[]>([])
-  const [filter, setFilter] = useState('')
+  const [columns, setColumns] = useState<api.Column[]>([])
+  const [open, setOpen] = useState<api.Table[]>([])
+  const [tab, setTab] = useState(QUERY)
+  const [dirty, setDirty] = useState<string[]>([])
   const [code, setCode] = useState('')
   const [result, setResult] = useState<api.QueryResult | null>(null)
+  const [ran, setRan] = useState('')
   const [elapsed, setElapsed] = useState(0)
+  const [tx, setTx] = useState(NO_TX)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState<Message | null>(null)
+  const [exporting, setExporting] = useState<{ label: string; source: api.Source }[] | null>(null)
+  const [panel, setPanel] = useState<'history' | 'favorites' | null>(null)
   const [sidebar, setSidebar] = useState(240)
   const [editor, setEditor] = useState(40)
+  const view = useRef<EditorView | null>(null)
+  const working = useRef(false)
   const engine = profile?.target.engine
+  const closeToast = useCallback(() => setToast(null), [])
 
   async function attempt(action: () => Promise<void>) {
-    if (busy) return
+    // Una ref: dos acciones en el mismo render verían `busy` en falso las dos.
+    if (working.current) return
+    working.current = true
     setBusy(true)
     setError('')
     try {
@@ -52,8 +75,21 @@ export function App() {
     } catch (e) {
       setError(String(e))
     } finally {
+      working.current = false
       setBusy(false)
     }
+  }
+
+  const ask = (question: api.Question) =>
+    new Promise<api.Confirmation | null>((resolve) =>
+      setAsked({ ...question, answer: (c) => { setAsked(null); resolve(c) } }),
+    )
+  const updateTx = async () => setTx(await api.getTransaction())
+
+  async function loadTables() {
+    setTables(await api.listTables())
+    // Para autocompletar; si tarda o falla, el editor sigue sirviendo.
+    api.listColumns(null).then(setColumns).catch(() => setColumns([]))
   }
 
   async function connected(next: api.Profile, isEncrypted: boolean | null) {
@@ -61,32 +97,63 @@ export function App() {
     setEncrypted(isEncrypted)
     setReadOnly(next.read_only)
     setError('')
-    await refresh()
+    await attempt(async () => { await loadTables(); await updateTx() })
+  }
+
+  function closeTabs() {
+    setOpen([])
+    setDirty([])
+    setTab(QUERY)
   }
 
   const disconnect = () =>
     attempt(async () => {
       setProfile(null)
-      setPending(null)
       setTables([])
-      setFilter('')
+      setColumns([])
+      closeTabs()
       setResult(null)
+      setTx(NO_TX)
       await api.disconnect()
     })
 
-  const run = (sql = code, confirmation: api.Confirmation | null = null) =>
+  /** Lo que se perdería al salir obliga a preguntar. */
+  const pending = tx.state !== 'none' || dirty.length > 0
+  const guard = (action: () => void) => (pending ? setLeaving(() => action) : action())
+
+  const run = () =>
     attempt(async () => {
-      if (!engine || !sql.trim()) return
-      const start = performance.now()
+      if (!engine || !code.trim()) return
+      let start = performance.now()
       try {
-        const answer = await api.execute(sql, confirmation)
-        if (answer.status === 'done') setResult(answer)
-        else setPending({ ...answer, sql })
+        let answer = await api.execute(code, null)
+        if (answer.status === 'needs-confirmation') {
+          const confirmation = await ask(answer)
+          if (!confirmation) return
+          start = performance.now()
+          answer = await api.execute(code, confirmation)
+        }
+        if (answer.status === 'done') {
+          setResult(answer)
+          setRan(code)
+        }
       } catch (e) {
         setResult(null)
         throw e
       } finally {
         setElapsed(performance.now() - start)
+        await updateTx()
+      }
+    })
+
+  const cancel = () => api.cancel().catch((e) => setError(String(e)))
+  const end = (action: () => Promise<void>, text: string) =>
+    attempt(async () => {
+      try {
+        await action()
+        setToast({ kind: 'success', text })
+      } finally {
+        await updateTx()
       }
     })
 
@@ -95,50 +162,98 @@ export function App() {
     return attempt(async () => {
       await api.allowWrites(typed)
       setReadOnly(false)
+      closeTabs()
+      await updateTx()
     })
   }
 
-  const refresh = () => attempt(async () => setTables(await api.listTables()))
+  const switchDatabase = (name: string) =>
+    guard(() => void attempt(async () => {
+      await api.switchDatabase(name)
+      setProfile({ ...profile!, target: { ...profile!.target, database: name } as api.Target })
+      closeTabs()
+      setResult(null)
+      await loadTables()
+      await updateTx()
+    }))
 
-  // El atajo se registra una sola vez y siempre llama a la versión actual de `run`.
-  const latestRun = useRef(run)
-  latestRun.current = run
-  const extensions = useMemo(
-    () => [
-      EditorView.contentAttributes.of({ 'aria-label': 'Editor SQL' }),
-      Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => (void latestRun.current(), true) }])),
-      sql({
-        dialect: DIALECTS[engine ?? 'postgres'],
-        schema: Object.fromEntries(tables.map((t) => [t.name, []])),
-      }),
-    ],
-    [engine, tables],
-  )
-
-  const schemas = useMemo(() => {
-    const groups = new Map<string, api.Table[]>()
-    for (const t of tables) {
-      if (!t.name.toLowerCase().includes(filter.trim().toLowerCase())) continue
-      groups.set(t.schema, [...(groups.get(t.schema) ?? []), t])
+  function formatCode() {
+    const editorView = view.current
+    if (!editorView || !engine) return
+    const { from, to, empty } = editorView.state.selection.main
+    const [start, finish] = empty ? [0, editorView.state.doc.length] : [from, to]
+    try {
+      const insert = formatSql(editorView.state.sliceDoc(start, finish), engine)
+      // Una sola transacción del editor: se deshace en un paso.
+      editorView.dispatch({ changes: { from: start, to: finish, insert } })
+    } catch {
+      setToast({ kind: 'warning', text: 'No se pudo dar formato sin riesgo. El SQL quedó igual.' })
     }
-    return [...groups]
-  }, [tables, filter])
+  }
+
+  function addText(text: string) {
+    setTab(QUERY)
+    setCode((current) => (current.trim() ? `${current.trimEnd()}\n\n${text}` : text))
+  }
+
+  function openTable(table: api.Table) {
+    if (!open.some((t) => tabId(t) === tabId(table))) setOpen([...open, table])
+    setTab(tabId(table))
+  }
+
+  // Los atajos se registran una sola vez y siempre llaman a la versión actual.
+  const latest = useRef({ run, formatCode, guard, cancel, busy })
+  latest.current = { run, formatCode, guard, cancel, busy }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && latest.current.busy && !document.querySelector('dialog[open]')) void latest.current.cancel()
+    }
+    addEventListener('keydown', onKey)
+    const closing = getCurrentWindow().onCloseRequested((e) => {
+      e.preventDefault()
+      latest.current.guard(() => void getCurrentWindow().destroy())
+    })
+    return () => {
+      removeEventListener('keydown', onKey)
+      void closing.then((stop) => stop())
+    }
+  }, [])
+
+  // El contador de la transacción abierta avanza solo.
+  useEffect(() => {
+    if (tx.state === 'none') return
+    const timer = setInterval(() => setTx((t) => ({ ...t, seconds: t.seconds + 1 })), 1000)
+    return () => clearInterval(timer)
+  }, [tx.state])
+
+  const extensions = useMemo(() => {
+    const schema: Record<string, Record<string, string[]>> = {}
+    for (const t of tables) (schema[t.schema] ??= {})[t.name] = []
+    for (const c of columns) schema[c.schema]?.[c.table]?.push(c.name)
+    const names = Object.keys(schema)
+    return [
+      EditorView.contentAttributes.of({ 'aria-label': 'Editor SQL' }),
+      Prec.highest(keymap.of([
+        { key: 'Mod-Enter', run: () => (void latest.current.run(), true) },
+        { key: 'Shift-Alt-f', run: () => (latest.current.formatCode(), true) },
+      ])),
+      sqlLanguage({
+        dialect: DIALECTS[engine ?? 'postgres'],
+        schema: schema as SQLNamespace,
+        defaultSchema: names.includes('public') ? 'public' : names[0],
+      }),
+    ]
+  }, [engine, tables, columns])
 
   if (!profile) return <Profiles onConnected={connected} />
   const where = api.describeTarget(profile.target)
-
-  function openTable({ schema, name }: api.Table) {
-    const quote = (id: string) =>
-      engine === 'mysql' ? `\`${id.replaceAll('`', '``')}\`` : `"${id.replaceAll('"', '""')}"`
-    const query = `SELECT * FROM ${quote(schema)}.${quote(name)} LIMIT 100;`
-    setCode((current) => (current.trim() ? `${current.trimEnd()}\n\n${query}` : query))
-  }
+  const manualLabel = tx.manual ? 'Transacciones manuales' : 'Confirma solo'
 
   return (
     <div className="app" data-env={profile.environment} style={{ gridTemplateColumns: `${sidebar}px 1px minmax(0, 1fr)` }}>
       <header className="topbar">
         <Mark />
-        <h1>Balam</h1>
         <EnvBadge env={profile.environment} />
         <p className="connection" title={`${api.ENGINES[profile.target.engine]}: ${where}`}>
           <strong>{profile.name}</strong> <span>{where}</span>
@@ -150,48 +265,30 @@ export function App() {
           <button onClick={() => setUnlocking(true)} disabled={busy} title="Permitir escrituras en esta sesión"><Icon name="read-only" />Solo lectura</button>
         )}
         <SettingsButton />
-        <button onClick={disconnect} disabled={busy}><Icon name="disconnect" />Desconectar</button>
-        <button className="primary" onClick={() => run()} disabled={busy || !code.trim()}>
-          <Icon name="run" />Ejecutar <kbd>{RUN_KEY}</kbd>
-        </button>
+        <button onClick={() => guard(() => void disconnect())} disabled={busy}><Icon name="disconnect" />Desconectar</button>
+        {busy && !asked ? (
+          <button className="danger" onClick={cancel}><Icon name="cancel" />Cancelar <kbd>Esc</kbd></button>
+        ) : (
+          <button className="primary" onClick={run} disabled={busy || !code.trim() || tab !== QUERY}>
+            <Icon name="run" />Ejecutar <kbd>{RUN_KEY}</kbd>
+          </button>
+        )}
       </header>
 
-      <nav aria-label="Tablas">
-        <div className="search">
-          <input
-            type="search"
-            aria-label="Filtrar tablas"
-            placeholder="Filtrar tablas"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          <button className="square" onClick={refresh} disabled={busy} aria-label="Actualizar tablas" title="Actualizar tablas">
-            <Icon name="refresh" />
-          </button>
-        </div>
-        <div className="tree">
-          {schemas.map(([schema, items]) => (
-            <section key={schema}>
-              <h2 title={schema}>{schema}</h2>
-              <ul>
-                {items.map((t) => (
-                  <li key={t.name}>
-                    <button onClick={() => openTable(t)} title={`Escribir SELECT de ${t.name}`}>
-                      <Icon name="table" /><span>{t.name}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          {schemas.length === 0 && (
-            <p className="empty">{tables.length ? 'Ninguna tabla coincide.' : 'Esta base no tiene tablas.'}</p>
-          )}
-        </div>
-      </nav>
+      <Explorer
+        engine={profile.target.engine}
+        database={api.databaseName(profile.target)}
+        tables={tables}
+        busy={busy}
+        onRefresh={() => attempt(loadTables)}
+        onDatabase={switchDatabase}
+        onOpen={openTable}
+        onText={addText}
+        onError={(e) => setError(String(e))}
+      />
 
       <Splitter
-        label="Ancho del panel de tablas"
+        label="Ancho del explorador"
         orientation="vertical"
         value={sidebar}
         min={180}
@@ -201,35 +298,88 @@ export function App() {
         fromPointer={(e) => e.clientX}
       />
 
-      <main style={{ gridTemplateRows: `${editor}% 1px minmax(0, 1fr)` }}>
-        <CodeMirror
-          className="editor"
-          height="100%"
-          theme={editorTheme}
-          value={code}
-          onChange={setCode}
-          extensions={extensions}
-          placeholder="Escribe SQL o elige una tabla"
-          autoFocus
+      <main className="work">
+        <Tabs
+          label="Pestañas"
+          panelId="work-panel"
+          active={tab}
+          onSelect={setTab}
+          tabs={[{ id: QUERY, label: 'Consulta' }, ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
         />
-        <Splitter
-          label="Alto del editor"
-          orientation="horizontal"
-          value={editor}
-          min={15}
-          max={80}
-          step={5}
-          onChange={setEditor}
-          fromPointer={(e) => {
-            const box = e.currentTarget.parentElement!.getBoundingClientRect()
-            return ((e.clientY - box.top) / box.height) * 100
-          }}
-        />
-        <section className="results" aria-label="Resultados" aria-busy={busy} tabIndex={0}>
-          {error && <pre className="error" role="alert">{error}</pre>}
-          {result && <Results result={result} />}
-          {!result && !error && <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd></p>}
-        </section>
+        {tab !== QUERY && error && <pre className="error" role="alert">{error}</pre>}
+        <div id="work-panel" role="tabpanel" className="panel">
+          <div className="query" hidden={tab !== QUERY} style={{ gridTemplateRows: `auto ${editor}% 1px minmax(0, 1fr)` }}>
+            <div className="grid-bar">
+              <button onClick={formatCode} disabled={!code.trim()} title="Mayús + Alt + F"><Icon name="format" />Dar formato</button>
+              <button onClick={() => setPanel('history')}><Icon name="history" />Historial</button>
+              <button onClick={() => setPanel('favorites')}><Icon name="favorite" />Favoritos</button>
+              <span className="push" />
+              <button
+                disabled={!result?.columns.length}
+                onClick={() => setExporting([
+                  { label: 'La consulta completa (la ejecuta de nuevo)', source: { type: 'query', sql: ran } },
+                  { label: 'Solo las filas visibles', source: { type: 'visible', result: result! } },
+                ])}
+              >
+                <Icon name="export" />Exportar
+              </button>
+            </div>
+            <CodeMirror
+              className="editor"
+              height="100%"
+              theme={editorTheme}
+              value={code}
+              onChange={setCode}
+              onCreateEditor={(v) => { view.current = v }}
+              extensions={extensions}
+              placeholder="Escribe SQL o elige una tabla"
+              autoFocus
+            />
+            <Splitter
+              label="Alto del editor"
+              orientation="horizontal"
+              value={editor}
+              min={15}
+              max={80}
+              step={5}
+              onChange={setEditor}
+              fromPointer={(e) => {
+                const box = e.currentTarget.parentElement!.getBoundingClientRect()
+                return ((e.clientY - box.top) / box.height) * 100
+              }}
+            />
+            <section className="results" aria-label="Resultados" aria-busy={busy} tabIndex={0}>
+              {error && <pre className="error" role="alert">{error}</pre>}
+              {result && <Results result={result} />}
+              {!result && !error && <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd></p>}
+            </section>
+          </div>
+          {open.map((t) => {
+            const id = tabId(t)
+            return (
+              <Grid
+                key={id}
+                table={t}
+                hidden={tab !== id}
+                busy={busy}
+                attempt={attempt}
+                ask={ask}
+                onDirty={(d) => setDirty((all) => (d ? [...all.filter((x) => x !== id), id] : all.filter((x) => x !== id)))}
+                onChanged={updateTx}
+                onExport={setExporting}
+                onClose={() => {
+                  const close = () => {
+                    setOpen((all) => all.filter((x) => tabId(x) !== id))
+                    setDirty((all) => all.filter((x) => x !== id))
+                    setTab(QUERY)
+                  }
+                  if (dirty.includes(id)) setLeaving(() => close)
+                  else close()
+                }}
+              />
+            )
+          })}
+        </div>
       </main>
 
       <footer className="status" role="status">
@@ -237,12 +387,12 @@ export function App() {
           'Trabajando…'
         ) : error ? (
           <span className="failed">Error</span>
-        ) : result ? (
+        ) : result && tab === QUERY ? (
           <>
             <span>
               {result.columns.length
-                ? count(result.rows.length, 'fila', 'filas')
-                : count(result.rows_affected, 'fila afectada', 'filas afectadas')}
+                ? api.describeSize(result.rows.length, 'fila', 'filas')
+                : api.describeSize(result.rows_affected, 'fila afectada', 'filas afectadas')}
             </span>
             {result.truncated && <span className="warn">Hay más filas; se muestran las primeras</span>}
             <span>{Math.round(elapsed).toLocaleString('es-MX')} ms</span>
@@ -250,23 +400,39 @@ export function App() {
         ) : (
           'Listo'
         )}
-        <span className="end">{count(tables.length, 'tabla', 'tablas')}</span>
+        <span className="end" />
+        {tx.state !== 'none' && (
+          <>
+            <span className={tx.state === 'failed' ? 'failed' : 'warn'}>
+              {tx.state === 'failed' ? 'La transacción falló: reviértela' : `Transacción abierta · ${tx.seconds} s`}
+            </span>
+            {tx.state === 'open' && <button onClick={() => end(api.commit, 'Cambios confirmados.')} disabled={busy}><Icon name="commit" />Confirmar</button>}
+            <button onClick={() => end(api.rollback, 'Cambios revertidos.')} disabled={busy}><Icon name="rollback" />Revertir</button>
+          </>
+        )}
+        {!readOnly && tx.state === 'none' && (
+          <button
+            disabled={busy}
+            aria-pressed={tx.manual}
+            title={tx.manual ? 'Cada escritura abre una transacción que tú confirmas' : 'Cada sentencia se guarda al ejecutarse'}
+            onClick={() => attempt(async () => { await api.setManual(!tx.manual); await updateTx() })}
+          >
+            {manualLabel}
+          </button>
+        )}
+        <span>{api.describeSize(tables.length, 'tabla', 'tablas')}</span>
       </footer>
 
       <ConfirmDialog
-        open={!!pending}
-        title={pending ? QUESTIONS[pending.risk] : ''}
+        open={!!asked}
+        title={asked?.commits ? 'Esto confirmará la transacción abierta' : asked ? QUESTIONS[asked.risk] : ''}
         env={profile.environment}
         target={where}
-        sql={pending?.sql ?? ''}
+        sql={asked?.sql ?? ''}
         action="Ejecutar"
-        typeToConfirm={pending?.type_name ?? undefined}
-        onCancel={() => setPending(null)}
-        onConfirm={(typed) => {
-          const { sql, token } = pending!
-          setPending(null)
-          void run(sql, { token, typed })
-        }}
+        typeToConfirm={asked?.type_name ?? undefined}
+        onCancel={() => asked?.answer(null)}
+        onConfirm={(typed) => asked?.answer({ token: asked.token, typed })}
       />
       <ConfirmDialog
         open={unlocking}
@@ -279,6 +445,32 @@ export function App() {
         onCancel={() => setUnlocking(false)}
         onConfirm={unlock}
       />
+      <Dialog open={!!leaving} title="Hay cambios sin guardar" onClose={() => setLeaving(null)}>
+        {dirty.length > 0 && <p>Cambios sin aplicar en: {dirty.join(', ')}. Se perderán.</p>}
+        {tx.state !== 'none' && <p>Hay una transacción abierta. Si sales sin confirmarla, se revierte.</p>}
+        <footer>
+          <button data-initial-focus onClick={() => setLeaving(null)}>Quedarme</button>
+          {tx.state === 'open' && (
+            <button onClick={() => { const go = leaving!; setLeaving(null); void attempt(async () => { await api.commit(); await updateTx() ; setTimeout(go) }) }}>
+              Confirmar transacción y seguir
+            </button>
+          )}
+          <button
+            className="danger"
+            onClick={() => {
+              const go = leaving!
+              setLeaving(null)
+              void attempt(async () => { if (tx.state !== 'none') { await api.rollback(); await updateTx() } setTimeout(go) })
+            }}
+          >
+            Descartar y seguir
+          </button>
+        </footer>
+      </Dialog>
+      <ExportDialog choices={exporting} onClose={() => setExporting(null)} run={(a) => void attempt(a)} onDone={(text) => setToast({ kind: 'success', text })} />
+      <HistoryDialog open={panel === 'history'} profile={profile} onClose={() => setPanel(null)} onPick={addText} />
+      <FavoritesDialog open={panel === 'favorites'} profile={profile} code={code} onClose={() => setPanel(null)} onPick={addText} />
+      <Toast message={toast} onClose={closeToast} />
     </div>
   )
 }

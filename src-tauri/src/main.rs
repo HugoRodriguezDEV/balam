@@ -1,9 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::{Arc, Mutex as StdMutex};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use balam_core::{
-    Confirmation, Execution, Guard, Session, Table,
+    Canceller, Confirmation, Execution, Guard, QueryResult, Session, Transaction,
+    catalog::{Catalog, Column, Routine, RoutineKind, Table},
+    export::{self, Format},
+    grid::{Applied, Edit, Page, PageRequest, TableRef},
+    library::{Entry, Favorite, Library, NewEntry, Outcome},
     profiles::{Environment, Keychain, Profile, Store},
     sharing::{self, Change, SharedProfile},
 };
@@ -15,8 +26,55 @@ use tokio::sync::Mutex;
 type Reply<T> = Result<T, String>;
 type Profiles = Arc<StdMutex<Store>>;
 
+type Shelf = Mutex<Option<Library>>;
+
+/// La sesión, su cancelador y el explorador van por separado: una consulta larga
+/// ocupa la sesión, pero se puede cancelar y seguir explorando.
 #[derive(Default)]
-struct Current(Mutex<Option<Session>>);
+struct Current {
+    session: Mutex<Option<Session>>,
+    canceller: StdMutex<Option<Arc<Canceller>>>,
+    cancelled: AtomicBool,
+    catalog: Mutex<Option<Catalog>>,
+    profile: StdMutex<Option<Profile>>,
+}
+
+impl Current {
+    /// Después de abrir o reemplazar la conexión.
+    async fn adopt(&self, session: &Session) -> Reply<()> {
+        *self.canceller.lock().unwrap() = Some(session.canceller());
+        let catalog = session.catalog().await.map_err(text)?;
+        *self.catalog.lock().await = Some(catalog);
+        Ok(())
+    }
+}
+
+/// Toma la sesión y llama un método suyo.
+macro_rules! session {
+    ($current:expr, $s:ident => $body:expr) => {{
+        let mut guard = $current.session.lock().await;
+        let $s = guard.as_mut().ok_or(NOT_CONNECTED)?;
+        $body.map_err(text)
+    }};
+}
+
+macro_rules! catalog {
+    ($current:expr, $c:ident => $body:expr) => {{
+        let mut guard = $current.catalog.lock().await;
+        let $c = guard.as_mut().ok_or(NOT_CONNECTED)?;
+        $body.await.map_err(text)
+    }};
+}
+
+macro_rules! library {
+    ($shelf:expr, $l:ident => $body:expr) => {{
+        let mut guard = $shelf.lock().await;
+        let $l = guard
+            .as_mut()
+            .ok_or("El archivo del historial y los favoritos no se pudo abrir")?;
+        $body.await.map_err(text)
+    }};
+}
 
 const NOT_CONNECTED: &str = "No hay ninguna conexión abierta";
 
@@ -63,7 +121,14 @@ async fn save_profile(
 }
 
 #[tauri::command]
-async fn delete_profile(id: String, store: State<'_, Profiles>) -> Reply<Option<String>> {
+async fn delete_profile(
+    id: String,
+    store: State<'_, Profiles>,
+    shelf: State<'_, Shelf>,
+) -> Reply<Option<String>> {
+    if let Some(library) = shelf.lock().await.as_mut() {
+        library.forget_profile(&id).await.map_err(text)?;
+    }
     with_store(&store, move |s| s.delete(&id)).await
 }
 
@@ -124,7 +189,9 @@ async fn connect(
         Environment::Production => "PRODUCCIÓN",
     };
     let _ = window.set_title(&format!("{environment} · {} · Balam", profile.name));
-    *current.0.lock().await = Some(session);
+    current.adopt(&session).await?;
+    *current.profile.lock().unwrap() = Some(profile);
+    *current.session.lock().await = Some(session);
     Ok(Connection::Connected { encrypted })
 }
 
@@ -154,17 +221,49 @@ async fn test_connection(
 #[tauri::command]
 async fn disconnect(window: WebviewWindow, current: State<'_, Current>) -> Reply<()> {
     let _ = window.set_title("Balam");
-    match current.0.lock().await.take() {
+    current.canceller.lock().unwrap().take();
+    current.profile.lock().unwrap().take();
+    if let Some(catalog) = current.catalog.lock().await.take() {
+        let _ = catalog.close().await;
+    }
+    match current.session.lock().await.take() {
         Some(session) => session.close().await.map_err(text),
         None => Ok(()),
     }
 }
 
 #[tauri::command]
+async fn databases(current: State<'_, Current>) -> Reply<Vec<String>> {
+    catalog!(current, c => c.databases())
+}
+
+#[tauri::command]
 async fn tables(current: State<'_, Current>) -> Reply<Vec<Table>> {
-    let mut guard = current.0.lock().await;
+    catalog!(current, c => c.tables())
+}
+
+#[tauri::command]
+async fn columns(table: Option<TableRef>, current: State<'_, Current>) -> Reply<Vec<Column>> {
+    let table = table.as_ref().map(|t| (t.schema.as_str(), t.name.as_str()));
+    catalog!(current, c => c.columns(table))
+}
+
+#[tauri::command]
+async fn routines(current: State<'_, Current>) -> Reply<Vec<Routine>> {
+    catalog!(current, c => c.routines())
+}
+
+#[tauri::command]
+async fn definition(kind: RoutineKind, id: String, current: State<'_, Current>) -> Reply<String> {
+    catalog!(current, c => c.definition(kind, &id))
+}
+
+#[tauri::command]
+async fn use_database(name: String, current: State<'_, Current>) -> Reply<()> {
+    let mut guard = current.session.lock().await;
     let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
-    session.tables().await.map_err(text)
+    session.use_database(&name).await.map_err(text)?;
+    current.adopt(session).await
 }
 
 #[tauri::command]
@@ -172,20 +271,191 @@ async fn execute(
     sql: String,
     confirmation: Option<Confirmation>,
     current: State<'_, Current>,
+    shelf: State<'_, Shelf>,
 ) -> Reply<Execution> {
-    let mut guard = current.0.lock().await;
+    let mut guard = current.session.lock().await;
     let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
-    session
-        .execute(&sql, confirmation.as_ref())
-        .await
-        .map_err(text)
+    current.cancelled.store(false, Ordering::SeqCst);
+    let started = Instant::now();
+    let result = session.execute(&sql, confirmation.as_ref()).await;
+    let ms = started.elapsed().as_millis() as i64;
+    let engine = session.target().engine();
+    drop(guard);
+
+    let cancelled = current.cancelled.load(Ordering::SeqCst);
+    let outcome = match &result {
+        Ok(Execution::NeedsConfirmation { .. }) => None,
+        Err(balam_core::Error::ReadOnly | balam_core::Error::WrongName) => None,
+        _ if cancelled => Some(Outcome::Cancelled),
+        Ok(_) => Some(Outcome::Ok),
+        Err(_) => Some(Outcome::Error),
+    };
+    let profile = current.profile.lock().unwrap().clone();
+    if let (Some(outcome), Some(profile)) = (outcome, profile.filter(|p| p.history))
+        && let Some(library) = shelf.lock().await.as_mut()
+    {
+        // Un historial que falla no debe ocultar el resultado de la consulta.
+        let _ = library
+            .record(NewEntry {
+                sql: &sql,
+                engine,
+                profile_id: &profile.id,
+                profile: &profile.name,
+                environment: profile.environment,
+                ms,
+                outcome,
+            })
+            .await;
+    }
+    match result {
+        Err(_) if cancelled => Err("Consulta cancelada.".into()),
+        other => other.map_err(text),
+    }
+}
+
+#[tauri::command]
+async fn cancel(current: State<'_, Current>) -> Reply<bool> {
+    let canceller = current.canceller.lock().unwrap().clone();
+    let Some(canceller) = canceller else {
+        return Ok(false);
+    };
+    current.cancelled.store(true, Ordering::SeqCst);
+    canceller.cancel().await.map_err(text)
 }
 
 #[tauri::command]
 async fn allow_writes(typed: String, current: State<'_, Current>) -> Reply<()> {
-    let mut guard = current.0.lock().await;
+    let mut guard = current.session.lock().await;
     let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
-    session.allow_writes(&typed).await.map_err(text)
+    session.allow_writes(&typed).await.map_err(text)?;
+    current.adopt(session).await
+}
+
+#[tauri::command]
+async fn transaction(current: State<'_, Current>) -> Reply<Transaction> {
+    let guard = current.session.lock().await;
+    Ok(guard.as_ref().ok_or(NOT_CONNECTED)?.transaction())
+}
+
+#[tauri::command]
+async fn set_manual(manual: bool, current: State<'_, Current>) -> Reply<()> {
+    session!(current, s => s.set_manual(manual))
+}
+
+#[tauri::command]
+async fn commit(current: State<'_, Current>) -> Reply<()> {
+    session!(current, s => s.commit().await)
+}
+
+#[tauri::command]
+async fn rollback(current: State<'_, Current>) -> Reply<()> {
+    session!(current, s => s.rollback().await)
+}
+
+#[tauri::command]
+async fn page(request: PageRequest, current: State<'_, Current>) -> Reply<Page> {
+    session!(current, s => s.page(&request).await)
+}
+
+#[tauri::command]
+async fn apply_edits(
+    table: TableRef,
+    edits: Vec<Edit>,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Applied> {
+    session!(current, s => s.apply(&table, &edits, confirmation.as_ref()).await)
+}
+
+async fn save_dialog(app: AppHandle, name: String) -> Reply<Option<PathBuf>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_file_name(name).blocking_save_file()
+    })
+    .await
+    .map_err(text)?;
+    picked.map(|p| p.into_path().map_err(text)).transpose()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Source {
+    Visible { result: QueryResult },
+    Query { sql: String },
+    Table { request: PageRequest },
+}
+
+/// Pide dónde guardar y devuelve cuántas filas escribió; nada si se canceló el diálogo.
+#[tauri::command]
+async fn export_data(
+    source: Source,
+    format: Format,
+    app: AppHandle,
+    current: State<'_, Current>,
+) -> Reply<Option<u64>> {
+    let name = match format {
+        Format::Csv { .. } => "resultado.csv",
+        Format::Json => "resultado.json",
+    };
+    let Some(path) = save_dialog(app, name.into()).await? else {
+        return Ok(None);
+    };
+    let rows = match source {
+        Source::Visible { result } => export::export_visible(&result, format, &path).map_err(text),
+        Source::Query { sql } => {
+            session!(current, s => s.export_query(&sql, format, &path).await)
+        }
+        Source::Table { request } => {
+            session!(current, s => s.export_table(&request, format, &path).await)
+        }
+    }?;
+    Ok(Some(rows))
+}
+
+#[derive(Serialize)]
+struct History {
+    entries: Vec<Entry>,
+    days: i64,
+}
+
+#[tauri::command]
+async fn history(
+    environment: Option<Environment>,
+    search: String,
+    shelf: State<'_, Shelf>,
+) -> Reply<History> {
+    Ok(History {
+        entries: library!(shelf, l => l.history(environment, &search))?,
+        days: library!(shelf, l => l.days())?,
+    })
+}
+
+#[tauri::command]
+async fn set_history_days(days: i64, shelf: State<'_, Shelf>) -> Reply<()> {
+    library!(shelf, l => l.set_days(days))
+}
+
+#[tauri::command]
+async fn forget_history(
+    id: Option<i64>,
+    environment: Option<Environment>,
+    shelf: State<'_, Shelf>,
+) -> Reply<()> {
+    library!(shelf, l => l.forget(id, environment))
+}
+
+#[tauri::command]
+async fn favorites(profile_id: String, shelf: State<'_, Shelf>) -> Reply<Vec<Favorite>> {
+    library!(shelf, l => l.favorites(&profile_id))
+}
+
+#[tauri::command]
+async fn save_favorite(favorite: Favorite, shelf: State<'_, Shelf>) -> Reply<()> {
+    library!(shelf, l => l.save_favorite(&favorite))
+}
+
+#[tauri::command]
+async fn delete_favorite(id: i64, shelf: State<'_, Shelf>) -> Reply<()> {
+    library!(shelf, l => l.delete_favorite(id))
 }
 
 /// El selector se abre desde el núcleo: la interfaz no tiene acceso al disco.
@@ -219,16 +489,11 @@ async fn export_profiles(
     store: State<'_, Profiles>,
 ) -> Reply<bool> {
     let content = with_store(&store, move |s| export_text(s, &ids)).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let dialog = app.dialog().file().set_file_name("equipo.balam.json");
-        let Some(path) = dialog.blocking_save_file() else {
-            return Ok(false);
-        };
-        std::fs::write(path.into_path().map_err(text)?, content).map_err(text)?;
-        Ok(true)
-    })
-    .await
-    .map_err(text)?
+    let Some(path) = save_dialog(app, "equipo.balam.json".into()).await? else {
+        return Ok(false);
+    };
+    std::fs::write(path, content).map_err(text)?;
+    Ok(true)
 }
 
 #[derive(Serialize)]
@@ -289,10 +554,14 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Current::default())
         .setup(|app| {
-            let path = app.path().app_config_dir()?.join("profiles.json");
+            let dir = app.path().app_config_dir()?;
+            let path = dir.join("profiles.json");
             let store = Store::open(&path, Box::new(Keychain))
                 .map_err(|e| format!("No se pudo leer {}: {e}", path.display()))?;
             app.manage::<Profiles>(Arc::new(StdMutex::new(store)));
+            // Si falla, Balam sigue sirviendo sin historial ni favoritos.
+            let library = tauri::async_runtime::block_on(Library::open(&dir.join("library.db")));
+            app.manage::<Shelf>(Mutex::new(library.ok()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -302,9 +571,28 @@ fn main() {
             connect,
             test_connection,
             disconnect,
+            databases,
             tables,
+            columns,
+            routines,
+            definition,
+            use_database,
             execute,
+            cancel,
             allow_writes,
+            transaction,
+            set_manual,
+            commit,
+            rollback,
+            page,
+            apply_edits,
+            export_data,
+            history,
+            set_history_days,
+            forget_history,
+            favorites,
+            save_favorite,
+            delete_favorite,
             pick_file,
             preview_export,
             export_profiles,
