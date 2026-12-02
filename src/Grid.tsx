@@ -21,6 +21,7 @@ type Props = {
   onDirty: (dirty: boolean) => void
   onChanged: () => Promise<void>
   onExport: (choices: { label: string; source: api.Source }[]) => void
+  onStructure: () => void
   onClose: () => void
 }
 type Conflict = { mine: api.Values; current: api.Values | null }
@@ -28,7 +29,7 @@ type Conflict = { mine: api.Values; current: api.Values | null }
 const show = (c: api.Cell) => (c === null ? 'NULL' : typeof c === 'string' ? c : c.binary)
 const same = (a: api.Cell, b: api.Cell) => JSON.stringify(a) === JSON.stringify(b)
 
-export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, onExport, onClose }: Props) {
+export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, onExport, onStructure, onClose }: Props) {
   const [filters, setFilters] = useState<api.Filter[]>([])
   const [draft, setDraft] = useState<api.Filter[]>([])
   const [sort, setSort] = useState<api.Sort[]>([])
@@ -179,6 +180,7 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
         <button type="button" disabled={!columns.length} onClick={() => setDraft([...draft, { column: columns[0].name, op: 'equals', value: '' }])}><Icon name="filter" />Agregar filtro</button>
         {(draft.length > 0 || filters.length > 0) && <button disabled={locked}>Filtrar</button>}
         <span className="push" />
+        {!table.view && <button type="button" onClick={onStructure} disabled={busy}><Icon name="schema" />Estructura</button>}
         <button type="button" onClick={() => onExport([
           { label: 'La tabla completa, con estos filtros y orden', source: { type: 'table', request } },
           { label: 'Solo esta página', source: { type: 'visible', result: {

@@ -106,6 +106,8 @@ pub struct Step {
     pub sql: String,
     /// No puede ir dentro de la transacción.
     pub outside: bool,
+    /// De qué cambio viene.
+    pub change: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -130,6 +132,7 @@ impl DdlPlan {
         self.steps.push(Step {
             sql: sql.into(),
             outside: false,
+            change: 0,
         });
     }
 
@@ -145,12 +148,15 @@ impl DdlPlan {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SchemaApplied {
     Done,
-    Question(Execution),
     Failed {
         error: String,
         /// Sentencias que sí quedaron aplicadas.
         applied: Vec<String>,
+        /// Los cambios que quedaron completos, por posición.
+        done: Vec<usize>,
     },
+    #[serde(untagged)]
+    Question(Execution),
 }
 
 pub(crate) fn dialect(e: Engine) -> &'static dyn Dialect {
@@ -353,8 +359,10 @@ pub fn generate(e: Engine, model: &[TableSchema], changes: &[Change]) -> Result<
             "MySQL confirma cada cambio por separado: si uno falla, los anteriores quedan aplicados.",
         );
     }
-    for change in changes {
+    for (n, change) in changes.iter().enumerate() {
+        let start = plan.steps.len();
         one(e, &model, change, &mut plan)?;
+        plan.steps[start..].iter_mut().for_each(|s| s.change = n);
         evolve(&mut model, change);
     }
     Ok(plan)
@@ -485,7 +493,11 @@ fn one(e: Engine, model: &[TableSchema], change: &Change, plan: &mut DdlPlan) ->
         } => {
             let outside = *concurrently && e == Engine::Postgres;
             let sql = create_index(only, index, outside, e)?;
-            plan.steps.push(Step { sql, outside });
+            plan.steps.push(Step {
+                sql,
+                outside,
+                change: 0,
+            });
         }
         Change::DropIndex {
             index,
@@ -500,6 +512,7 @@ fn one(e: Engine, model: &[TableSchema], change: &Change, plan: &mut DdlPlan) ->
                     plan.steps.push(Step {
                         sql: format!("ALTER TABLE {t} DROP CONSTRAINT {i}"),
                         outside: false,
+                        change: 0,
                     });
                     return Ok(());
                 }
@@ -511,7 +524,11 @@ fn one(e: Engine, model: &[TableSchema], change: &Change, plan: &mut DdlPlan) ->
                 Engine::Sqlite => format!("DROP INDEX {i}"),
                 _ => format!("DROP INDEX {i} ON {t}"),
             };
-            plan.steps.push(Step { sql, outside });
+            plan.steps.push(Step {
+                sql,
+                outside,
+                change: 0,
+            });
         }
     }
     Ok(())
@@ -725,6 +742,14 @@ fn warnings(e: Engine, change: &Change, plan: &mut DdlPlan) {
     }
 }
 
+/// Cómo quedaría el esquema con los cambios pendientes.
+pub fn preview(mut model: Vec<TableSchema>, changes: &[Change]) -> Vec<TableSchema> {
+    for c in changes {
+        evolve(&mut model, c);
+    }
+    model
+}
+
 /// El modelo después del cambio, para generar el siguiente.
 fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
     let t = change.table();
@@ -752,6 +777,21 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
     else {
         return;
     };
+    // Lo que apunta desde otras tablas.
+    for f in model.iter_mut().flat_map(|x| &mut x.foreign_keys) {
+        if f.ref_schema != t.schema || f.ref_table != t.name {
+            continue;
+        }
+        match change {
+            Change::RenameTable { to, .. } => f.ref_table.clone_from(to),
+            Change::RenameColumn { column, to, .. } => {
+                for c in f.ref_columns.iter_mut().filter(|c| *c == column) {
+                    c.clone_from(to);
+                }
+            }
+            _ => {}
+        }
+    }
     let x = &mut model[i];
     match change {
         Change::DropTable { .. } => {
@@ -759,10 +799,24 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
         }
         Change::RenameTable { to, .. } => x.name.clone_from(to),
         Change::AddColumn { column, .. } => x.columns.push(column.clone()),
-        Change::DropColumn { column, .. } => x.columns.retain(|c| c.name != *column),
+        Change::DropColumn { column, .. } => {
+            x.columns.retain(|c| c.name != *column);
+            x.foreign_keys.retain(|k| !k.columns.contains(column));
+            x.indexes
+                .retain(|k| !k.columns.iter().any(|c| c.name == *column));
+        }
         Change::RenameColumn { column, to, .. } => {
-            for c in x.columns.iter_mut().filter(|c| c.name == *column) {
-                c.name.clone_from(to);
+            let columns = x.columns.iter_mut().map(|c| &mut c.name);
+            let indexed = x.indexes.iter_mut().flat_map(|i| &mut i.columns);
+            let key = x.primary_key.iter_mut().flat_map(|k| &mut k.columns);
+            let foreign = x.foreign_keys.iter_mut().flat_map(|k| &mut k.columns);
+            for c in columns
+                .chain(indexed.map(|c| &mut c.name))
+                .chain(key)
+                .chain(foreign)
+                .filter(|c| *c == column)
+            {
+                c.clone_from(to);
             }
         }
         Change::AlterColumn { column, .. } => {
@@ -784,7 +838,9 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
         }
         Change::DropPrimaryKey { .. } => x.primary_key = None,
         Change::AddForeignKey { key, .. } => x.foreign_keys.push(key.clone()),
-        Change::DropForeignKey { key, .. } => x.foreign_keys.retain(|k| k.name != key.name),
+        Change::DropForeignKey { key, .. } => x
+            .foreign_keys
+            .retain(|k| k.name != key.name || k.columns != key.columns),
         Change::CreateIndex { index, .. } => x.indexes.push(index.clone()),
         Change::DropIndex { index, .. } => x.indexes.retain(|k| k.name != *index),
         Change::CreateTable { .. } => {}
@@ -816,7 +872,7 @@ async fn sqlite_plan(catalog: &mut Catalog, changes: &[Change]) -> Result<DdlPla
         // Una tabla virtual puede necesitar una extensión que aquí no está.
         let _ = scratch.conn.run(sql).await;
     }
-    for change in changes {
+    for (n, change) in changes.iter().enumerate() {
         warnings(Engine::Sqlite, change, &mut plan);
         let start = plan.steps.len();
         match change {
@@ -854,7 +910,8 @@ async fn sqlite_plan(catalog: &mut Catalog, changes: &[Change]) -> Result<DdlPla
                 plan.warnings = w;
             }
         }
-        for step in &plan.steps[start..] {
+        for step in &mut plan.steps[start..] {
+            step.change = n;
             scratch.conn.run(&step.sql).await?;
         }
     }
@@ -1112,7 +1169,7 @@ impl Session {
         let canceller = self.canceller();
         let running = canceller.start();
         self.conn.run(before).await?;
-        let mut applied = Vec::new();
+        let mut applied: Vec<&Step> = Vec::new();
         let result = self.run_plan(&plan, &mut applied).await;
         drop(running);
         if result.is_err() && e != Engine::Mysql {
@@ -1128,7 +1185,14 @@ impl Session {
             Err(e @ (Error::Lost | Error::CancelledWithReset)) => Err(e),
             Err(e) => Ok(SchemaApplied::Failed {
                 error: e.to_string(),
-                applied,
+                done: (0..changes.len())
+                    .filter(|n| {
+                        let of = |s: &&Step| s.change == *n;
+                        let ran = applied.iter().filter(|s| of(s)).count();
+                        ran > 0 && ran == plan.steps.iter().filter(of).count()
+                    })
+                    .collect(),
+                applied: applied.iter().map(|s| s.sql.clone()).collect(),
             }),
             Ok(()) => {
                 restored?;
@@ -1138,7 +1202,7 @@ impl Session {
         }
     }
 
-    async fn run_plan(&mut self, plan: &DdlPlan, applied: &mut Vec<String>) -> Result<()> {
+    async fn run_plan<'a>(&mut self, plan: &'a DdlPlan, applied: &mut Vec<&'a Step>) -> Result<()> {
         let e = self.target().engine();
         let inside: Vec<_> = plan.steps.iter().filter(|s| !s.outside).collect();
         if plan.atomic && !inside.is_empty() {
@@ -1157,16 +1221,16 @@ impl Session {
                 ));
             }
             self.conn.run("COMMIT").await?;
-            applied.extend(inside.iter().map(|s| s.sql.clone()));
+            applied.extend(inside);
         } else {
-            for s in &inside {
+            for s in inside {
                 self.conn.run(&s.sql).await?;
-                applied.push(s.sql.clone());
+                applied.push(s);
             }
         }
         for s in plan.steps.iter().filter(|s| s.outside) {
             self.conn.run(&s.sql).await?;
-            applied.push(s.sql.clone());
+            applied.push(s);
         }
         Ok(())
     }

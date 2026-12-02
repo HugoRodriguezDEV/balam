@@ -92,10 +92,95 @@ export type Entry = {
 }
 export type Favorite = { id: number; name: string; folder: string; sql: string; profile_id: string | null }
 
+export type FkAction = 'no-action' | 'restrict' | 'cascade' | 'set-null' | 'set-default'
+export type ColumnDef = {
+  name: string
+  kind: string
+  nullable: boolean
+  default: string | null
+  generated?: string | null
+  extra?: string
+  default_name?: string | null
+}
+export type ForeignKey = {
+  name: string
+  columns: string[]
+  ref_schema: string
+  ref_table: string
+  ref_columns: string[]
+  on_delete: FkAction
+  on_update: FkAction
+}
+export type Index = {
+  name: string
+  columns: { name: string; desc: boolean; length?: number | null }[]
+  unique: boolean
+  include?: string[]
+  method?: string | null
+  filter: string | null
+  constraint?: boolean
+  invalid?: boolean
+  bytes?: number | null
+  scans?: number | null
+}
+export type TableSchema = TableRef & {
+  columns: ColumnDef[]
+  primary_key: { name: string; columns: string[] } | null
+  foreign_keys: ForeignKey[]
+  indexes: Index[]
+}
+export type SchemaChange = { table: TableRef } & (
+  | { type: 'create-table'; columns: ColumnDef[]; primary_key: string[] }
+  | { type: 'drop-table' }
+  | { type: 'rename-table'; to: string }
+  | { type: 'add-column'; column: ColumnDef }
+  | { type: 'drop-column'; column: string }
+  | { type: 'rename-column'; column: string; to: string }
+  | { type: 'alter-column'; column: ColumnDef }
+  | { type: 'add-primary-key'; columns: string[] }
+  | { type: 'drop-primary-key' }
+  | { type: 'add-foreign-key'; key: ForeignKey }
+  | { type: 'drop-foreign-key'; key: ForeignKey }
+  | { type: 'create-index'; index: Index; concurrently: boolean }
+  | { type: 'drop-index'; index: string; concurrently: boolean }
+)
+export type SchemaPlan = { sql: string; warnings: string[]; atomic: boolean; steps: { sql: string; outside: boolean }[] }
+export type SchemaApplied = { status: 'done' } | Question | { status: 'failed'; error: string; applied: string[]; done: number[] }
+export type PlanNode = {
+  label: string
+  details: string[]
+  cost: number | null
+  time_ms: number | null
+  rows: number | null
+  actual_rows: number | null
+  full_scan: boolean
+  misestimated: boolean
+  share: number | null
+  costliest: boolean
+  children: PlanNode[]
+}
+export type Plan = { root: PlanNode; text: string; actual: boolean }
+export type Explained = ({ status: 'done' } & Plan) | Question
+
+export const getSchema = () => invoke<TableSchema[]>('schema')
+export const previewSchema = (model: TableSchema[], changes: SchemaChange[]) =>
+  invoke<TableSchema[]>('preview_schema', { model, changes })
+export const planSchema = (changes: SchemaChange[]) => invoke<SchemaPlan>('plan_schema', { changes })
+export const applySchema = (changes: SchemaChange[], confirmation: Confirmation | null) =>
+  invoke<SchemaApplied>('apply_schema', { changes, confirmation })
+export const getViolations = (table: TableRef, key: ForeignKey) => invoke<QueryResult>('violations', { table, key })
+export const explain = (sql: string, actual: boolean, confirmation: Confirmation | null) =>
+  invoke<Explained>('explain', { sql, actual, confirmation })
+export const saveDiagram = (bytes: Uint8Array) => invoke<boolean>('save_diagram', bytes)
+
 export const listProfiles = () => invoke<Profile[]>('profiles')
 export const saveProfile = (profile: Profile, password: string | null, sshSecret: string | null) =>
   invoke<{ profile: Profile; warning: string | null }>('save_profile', { profile, password, sshSecret })
-export const deleteProfile = (id: string) => invoke<string | null>('delete_profile', { id })
+export const deleteProfile = (id: string) => {
+  // Lo acomodado en sus diagramas tampoco debe quedarse.
+  for (const key of Object.keys(localStorage)) if (key.startsWith(`balam.diagram.${id}.`)) localStorage.removeItem(key)
+  return invoke<string | null>('delete_profile', { id })
+}
 export const connect = (id: string, password: string | null, sshSecret: string | null) =>
   invoke<Connection>('connect', { id, password, sshSecret })
 export const onPrompt = (handler: (asked: Asked) => void) => listen<Asked>('ssh-prompt', (e) => handler(e.payload))

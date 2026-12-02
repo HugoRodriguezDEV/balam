@@ -43,6 +43,7 @@ pub struct Plan {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Explained {
     Done(Plan),
+    #[serde(untagged)]
     Question(Execution),
 }
 
@@ -223,13 +224,15 @@ fn after(text: &str, key: &str) -> Option<f64> {
 /// PostgreSQL y MySQL 8 escriben el árbol con sangría y `->`.
 fn tree(text: &str) -> Node {
     let mut stack: Vec<(usize, Node)> = Vec::new();
+    let mut closing = false;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let indent = line.len() - line.trim_start().len();
         let body = line.trim_start();
         let arrow = body.strip_prefix("->");
         if arrow.is_none() && !stack.is_empty() {
-            // Los totales finales no tienen sangría: son de la raíz.
-            let owner = if indent == 0 {
+            // Los totales finales empiezan sin sangría: son de la raíz, con lo que les siga.
+            closing |= indent == 0;
+            let owner = if closing {
                 stack.first_mut()
             } else {
                 stack.last_mut()
@@ -437,14 +440,13 @@ fn operators(from: roxmltree::Node, out: &mut Vec<Node>) {
         if let Some(logical) = attr("LogicalOp").filter(|l| *l != physical) {
             node.details.push(logical.into());
         }
-        let own = n.children().flat_map(|c| c.children().chain([c]));
-        for x in own.filter(|x| x.has_tag_name_local("Object")) {
+        let mut own = n.children().flat_map(|c| c.children().chain([c]));
+        if let Some(x) = own.find(|x| x.has_tag_name_local("Object")) {
             let name = |k| x.attribute(k).unwrap_or_default().replace(['[', ']'], "");
             node.label.push_str(&format!(" en {}", name("Table")));
             if x.attribute("Index").is_some() {
                 node.label.push_str(&format!(" ({})", name("Index")));
             }
-            break;
         }
         let threads = n
             .children()
@@ -544,11 +546,14 @@ mod tests {
 
     #[test]
     fn reads_trees() {
-        let text = "Sort  (cost=10.00..12.00 rows=5 width=4) (actual time=1.0..9.0 rows=5000 loops=1)\n  Sort Key: a\n  ->  Nested Loop  (cost=1.00..9.00 rows=5 width=4) (actual time=0.1..8.0 rows=5000 loops=1)\n        ->  Seq Scan on x  (cost=0.00..1.00 rows=5 width=4) (actual time=0.1..0.5 rows=5 loops=1)\n              Filter: (a > 1)\n        ->  Index Scan using i on y  (cost=0.00..1.50 rows=1 width=4) (actual time=0.1..1.0 rows=1 loops=5)\nPlanning Time: 0.1 ms";
+        let text = "Sort  (cost=10.00..12.00 rows=5 width=4) (actual time=1.0..9.0 rows=5000 loops=1)\n  Sort Key: a\n  ->  Nested Loop  (cost=1.00..9.00 rows=5 width=4) (actual time=0.1..8.0 rows=5000 loops=1)\n        ->  Seq Scan on x  (cost=0.00..1.00 rows=5 width=4) (actual time=0.1..0.5 rows=5 loops=1)\n              Filter: (a > 1)\n        ->  Index Scan using i on y  (cost=0.00..1.50 rows=1 width=4) (actual time=0.1..1.0 rows=1 loops=5)\nPlanning:\n  Buffers: shared hit=4";
         let mut root = tree(text);
         finish(&mut root);
         assert_eq!(root.label, "Sort");
-        assert_eq!(root.details, ["Sort Key: a", "Planning Time: 0.1 ms"]);
+        assert_eq!(
+            root.details,
+            ["Sort Key: a", "Planning:", "Buffers: shared hit=4"]
+        );
         assert!(root.misestimated);
         let join = &root.children[0];
         assert_eq!(join.children.len(), 2);

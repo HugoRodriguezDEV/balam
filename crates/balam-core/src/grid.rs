@@ -125,12 +125,13 @@ pub enum Edit {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Applied {
     Done,
-    Question(Execution),
     /// Alguien cambió la fila `index`. `current` es como está ahora, o nada si la borraron.
     Conflict {
         index: usize,
         current: Option<Vec<Cell>>,
     },
+    #[serde(untagged)]
+    Question(Execution),
 }
 
 macro_rules! bound {
