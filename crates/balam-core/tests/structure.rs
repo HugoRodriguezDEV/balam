@@ -146,6 +146,7 @@ fn base(t: &Target) -> Vec<Change> {
                 column("nota", "varchar(40)", true, Some("'it''s; -- ok'")),
             ],
             primary_key: names(&["zona", "numero"]),
+            checks: vec![],
         },
         Change::CreateTable {
             table: at(t, "est_turnos"),
@@ -156,6 +157,7 @@ fn base(t: &Target) -> Vec<Change> {
                 column("horas", "int", false, Some("8")),
             ],
             primary_key: names(&["id"]),
+            checks: vec![],
         },
         Change::AddForeignKey {
             table: at(t, "est_turnos"),
@@ -210,19 +212,21 @@ async fn create_read_and_regenerate() {
         // Identidad, en la forma de cada motor.
         let auto = match &target {
             Target::Postgres(_) => {
-                "CREATE TABLE est_auto (a serial PRIMARY KEY, b int GENERATED ALWAYS AS IDENTITY, c int GENERATED ALWAYS AS (a * 2) STORED, d text COLLATE \"C\" UNIQUE, e text DEFAULT 'x')"
+                "CREATE TABLE est_auto (a serial PRIMARY KEY, b int GENERATED ALWAYS AS IDENTITY, c int GENERATED ALWAYS AS (a * 2) STORED, d text COLLATE \"C\" UNIQUE, e text DEFAULT 'x', CONSTRAINT est_ch CHECK (e <> 'it''s'))"
             }
             Target::Mysql(_) => {
-                "CREATE TABLE est_auto (a int AUTO_INCREMENT PRIMARY KEY, c int GENERATED ALWAYS AS (a2 * 2) STORED, a2 int, d varchar(50) CHARACTER SET latin1 COLLATE latin1_bin UNIQUE COMMENT 'it''s', t timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(), e text, KEY pre (e(10)))"
+                "CREATE TABLE est_auto (a int AUTO_INCREMENT PRIMARY KEY, c int GENERATED ALWAYS AS (a2 * 2) STORED, a2 int, d varchar(50) CHARACTER SET latin1 COLLATE latin1_bin UNIQUE COMMENT 'it''s', t timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(), e text, KEY pre (e(10)), CONSTRAINT est_ch CHECK (a2 > 0 AND d <> 'it''s'))"
             }
             Target::Mssql(_) => {
-                "CREATE TABLE est_auto (a int IDENTITY(5,2) PRIMARY KEY, c AS (a * 2) PERSISTED, d varchar(50) COLLATE Latin1_General_BIN2 UNIQUE, v rowversion, e nvarchar(max) DEFAULT N'x')"
+                "CREATE TABLE est_auto (a int IDENTITY(5,2) PRIMARY KEY, c AS (a * 2) PERSISTED, d varchar(50) COLLATE Latin1_General_BIN2 UNIQUE, v rowversion, e nvarchar(max) DEFAULT N'x', CONSTRAINT est_ch CHECK (d <> 'it''s'))"
             }
             Target::Sqlite { .. } => "CREATE TABLE est_auto (a INTEGER PRIMARY KEY)",
         };
         run(&mut s, auto).await.unwrap();
         let first = read(&mut s, "est_").await;
         assert_eq!(first.len(), 3, "{first:#?}");
+        let auto = first.iter().find(|t| t.name == "est_auto").unwrap();
+        assert!(auto.checks.len() == 1 || matches!(target, Target::Sqlite { .. }));
         let turnos = first.iter().find(|t| t.name == "est_turnos").unwrap();
         assert_eq!(turnos.foreign_keys[0].columns, names(&["zona", "numero"]));
         assert_eq!(turnos.foreign_keys[0].on_delete, Action::Cascade);
@@ -259,6 +263,7 @@ async fn changes_keep_data() {
                         column("sobra", "int", true, Some("3")),
                     ],
                     primary_key: names(&["id"]),
+                    checks: vec![],
                 },
                 Change::CreateTable {
                     table: t("cam_b"),
@@ -267,6 +272,7 @@ async fn changes_keep_data() {
                         column("a_id", "int", true, None),
                     ],
                     primary_key: names(&["id"]),
+                    checks: vec![],
                 },
             ],
         )
@@ -430,6 +436,7 @@ async fn safeguards() {
                 table: t.clone(),
                 columns: vec![column("id", kind, true, default)],
                 primary_key: vec![],
+                checks: vec![],
             }]
         };
         // Nada escrito en un campo puede convertirse en otra sentencia.

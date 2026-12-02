@@ -15,6 +15,15 @@ pub struct TableSchema {
     pub primary_key: Option<Key>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<Index>,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub name: String,
+    /// Lo que va después de `CONSTRAINT nombre`.
+    pub definition: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +247,27 @@ impl Catalog {
                 length: r[11].as_ref().and_then(|n| n.parse().ok()),
             });
         }
+        // Cada motor y versión los publica distinto. Donde ninguna consulta sirve, no existen.
+        for (attempt, sql) in checks(e).iter().enumerate() {
+            let rows = match self.rows(sql).await {
+                Ok(rows) => rows,
+                Err(_) if e == Engine::Mysql => continue,
+                Err(e) => return Err(e),
+            };
+            for r in rows {
+                if let Some(&i) = place.get(&(s(&r, 0), s(&r, 1))) {
+                    out[i].checks.push(Check {
+                        name: s(&r, 2),
+                        // MySQL 8 la guarda con una capa más de barras invertidas.
+                        definition: match attempt {
+                            1 => unescape(&s(&r, 3)),
+                            _ => s(&r, 3),
+                        },
+                    });
+                }
+            }
+            break;
+        }
         // `REFERENCES t` sin columnas apunta a la llave primaria de `t`.
         for i in 0..out.len() {
             for f in 0..out[i].foreign_keys.len() {
@@ -370,6 +400,42 @@ const SQLITE: [&str; 3] = [
      FROM sqlite_master m JOIN pragma_index_list(m.name) i JOIN pragma_index_xinfo(i.name) c LEFT JOIN sqlite_master x ON x.type = 'index' AND x.name = i.name \
      WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND i.origin <> 'pk' AND c.key = 1 ORDER BY m.name, i.name, c.seqno",
 ];
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' {
+            chars.next().unwrap_or(c)
+        } else {
+            c
+        });
+    }
+    out
+}
+
+/// Restricciones `CHECK`: esquema, tabla, nombre, definición. En SQLite viven en el `CREATE TABLE`.
+fn checks(e: Engine) -> &'static [&'static str] {
+    match e {
+        Engine::Postgres => &[
+            "SELECT n.nspname, c.relname, k.conname, pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace WHERE k.contype = 'c' AND n.nspname !~ '^pg_' ORDER BY 1, 2, 3",
+        ],
+        // MariaDB repite los nombres entre tablas y por eso publica la tabla; MySQL no.
+        Engine::Mysql => &[
+            "SELECT constraint_schema, table_name, constraint_name, CONCAT('CHECK (', check_clause, ')') FROM information_schema.check_constraints \
+             WHERE constraint_schema = DATABASE() ORDER BY 1, 2, 3",
+            "SELECT t.table_schema, t.table_name, t.constraint_name, CONCAT('CHECK ', c.check_clause) FROM information_schema.check_constraints c \
+             JOIN information_schema.table_constraints t ON t.constraint_schema = c.constraint_schema AND t.constraint_name = c.constraint_name \
+             WHERE t.constraint_type = 'CHECK' AND t.table_schema = DATABASE() ORDER BY 1, 2, 3",
+        ],
+        Engine::Mssql => &[
+            "SELECT SCHEMA_NAME(o.schema_id), o.name, c.name, 'CHECK ' + c.definition FROM sys.check_constraints c \
+             JOIN sys.tables o ON o.object_id = c.parent_object_id ORDER BY 1, 2, 3",
+        ],
+        Engine::Sqlite => &[],
+    }
+}
 
 /// Consultas que pueden fallar por permisos: esquema, tabla, índice, bytes, usos.
 fn stats(e: Engine) -> &'static [&'static str] {

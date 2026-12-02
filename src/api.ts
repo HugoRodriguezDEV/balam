@@ -128,6 +128,7 @@ export type TableSchema = TableRef & {
   primary_key: { name: string; columns: string[] } | null
   foreign_keys: ForeignKey[]
   indexes: Index[]
+  checks?: { name: string; definition: string }[]
 }
 export type SchemaChange = { table: TableRef } & (
   | { type: 'create-table'; columns: ColumnDef[]; primary_key: string[] }
