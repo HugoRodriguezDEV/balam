@@ -215,7 +215,7 @@ async fn create_read_and_regenerate() {
                 "CREATE TABLE est_auto (a serial PRIMARY KEY, b int GENERATED ALWAYS AS IDENTITY, c int GENERATED ALWAYS AS (a * 2) STORED, d text COLLATE \"C\" UNIQUE, e text DEFAULT 'x', CONSTRAINT est_ch CHECK (e <> 'it''s'))"
             }
             Target::Mysql(_) => {
-                "CREATE TABLE est_auto (a int AUTO_INCREMENT PRIMARY KEY, c int GENERATED ALWAYS AS (a2 * 2) STORED, a2 int, d varchar(50) CHARACTER SET latin1 COLLATE latin1_bin UNIQUE COMMENT 'it''s', t timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(), e text, KEY pre (e(10)), CONSTRAINT est_ch CHECK (a2 > 0 AND d <> 'it''s'))"
+                "CREATE TABLE est_auto (a int AUTO_INCREMENT PRIMARY KEY, c int GENERATED ALWAYS AS (a2 * 2) STORED, a2 int, d varchar(50) CHARACTER SET latin1 COLLATE latin1_bin UNIQUE COMMENT 'it''s', t timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(), e text, g varchar(80) GENERATED ALWAYS AS (concat(d, 'it''s')) STORED, h varchar(80) DEFAULT (concat('a', 'it''s')), KEY pre (e(10)), CONSTRAINT est_ch CHECK (a2 > 0 AND d <> 'it''s'))"
             }
             Target::Mssql(_) => {
                 "CREATE TABLE est_auto (a int IDENTITY(5,2) PRIMARY KEY, c AS (a * 2) PERSISTED, d varchar(50) COLLATE Latin1_General_BIN2 UNIQUE, v rowversion, e nvarchar(max) DEFAULT N'x', CONSTRAINT est_ch CHECK (d <> 'it''s'))"
