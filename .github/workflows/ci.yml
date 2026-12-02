@@ -24,13 +24,27 @@ jobs:
       BALAM_TEST_MYSQL_PORT: 3306
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Buscar secretos en todo el historial
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.0 git /repo --redact --no-banner
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev strace xvfb dbus-x11 gnome-keyring
       - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
       - run: npm ci
       - run: npm run check:design
       - run: npm run build
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - run: scripts/tls-servers.sh start "$RUNNER_TEMP/tls"
+      - name: Pruebas, con un llavero desechable
+        run: |
+          dbus-run-session -- sh -ec '
+            echo -n prueba | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            cargo test --locked --workspace'
+        env:
+          BALAM_TEST_TLS_DIR: ${{ runner.temp }}/tls
+          BALAM_TEST_KEYCHAIN: 1
+      - run: cargo build --locked -p balam --features tauri/custom-protocol
+      - run: xvfb-run dbus-run-session scripts/check-network.sh target/debug/balam
+      - run: scripts/check-paths.sh target/debug/balam

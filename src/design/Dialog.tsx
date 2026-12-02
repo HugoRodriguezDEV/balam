@@ -28,11 +28,12 @@ type ConfirmProps = {
   title: string
   env: Environment
   target: string
+  /** SQL exacto o, si no hay, qué va a pasar. */
   sql: string
   action: string
   /** Si se indica, hay que escribirlo tal cual para poder confirmar. */
   typeToConfirm?: string
-  onConfirm: () => void
+  onConfirm: (typed: string) => void
   onCancel: () => void
 }
 
@@ -65,7 +66,7 @@ function ConfirmBody({ env, target, sql, action, typeToConfirm, onConfirm, onCan
       )}
       <footer>
         <button type="button" data-initial-focus onClick={onCancel}>Cancelar</button>
-        <button type="button" className="danger" disabled={!ready} onClick={onConfirm}><Icon name="warning" />{action}</button>
+        <button type="button" className="danger" disabled={!ready} onClick={() => onConfirm(typed)}><Icon name="warning" />{action}</button>
       </footer>
     </form>
   )

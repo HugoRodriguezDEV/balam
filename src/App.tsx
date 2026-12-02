@@ -4,9 +4,11 @@ import { EditorView, keymap } from '@codemirror/view'
 import CodeMirror from '@uiw/react-codemirror'
 import { useMemo, useRef, useState } from 'react'
 import * as api from './api'
-import { ConnectForm, ENGINES } from './ConnectForm'
+import { ConfirmDialog } from './design/Dialog'
+import { EnvBadge } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { editorTheme } from './editorTheme'
+import { Profiles } from './Profiles'
 import { Results } from './Results'
 import { SettingsButton } from './Settings'
 import { Splitter } from './Splitter'
@@ -15,12 +17,21 @@ const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite }
 const RUN_KEY = navigator.platform.startsWith('Mac') ? '⌘ ↵' : 'Ctrl ↵'
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? one : many}`
 
-function target(config: api.Config) {
-  return config.engine === 'sqlite' ? config.path : `${config.database} en ${config.host}:${config.port}`
+type Pending = api.Question & { sql: string }
+
+const QUESTIONS: Record<api.Risk, string> = {
+  read: 'Confirmar',
+  write: 'Esta consulta escribe datos',
+  destructive: 'Esta consulta puede borrar o cambiar muchos datos',
+  unknown: 'Balam no pudo analizar esta consulta',
 }
 
 export function App() {
-  const [config, setConfig] = useState<api.Config | null>(null)
+  const [profile, setProfile] = useState<api.Profile | null>(null)
+  const [encrypted, setEncrypted] = useState<boolean | null>(null)
+  const [readOnly, setReadOnly] = useState(false)
+  const [unlocking, setUnlocking] = useState(false)
+  const [pending, setPending] = useState<Pending | null>(null)
   const [tables, setTables] = useState<api.Table[]>([])
   const [filter, setFilter] = useState('')
   const [code, setCode] = useState('')
@@ -30,7 +41,7 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [sidebar, setSidebar] = useState(240)
   const [editor, setEditor] = useState(40)
-  const engine = config?.engine
+  const engine = profile?.target.engine
 
   async function attempt(action: () => Promise<void>) {
     if (busy) return
@@ -45,29 +56,32 @@ export function App() {
     }
   }
 
-  const connect = (next: api.Config) =>
-    attempt(async () => {
-      await api.connect(next)
-      // La contraseña ya está en el núcleo; aquí no hace falta conservarla.
-      setConfig(next.engine === 'sqlite' ? next : { ...next, password: '' })
-      setTables(await api.listTables())
-    })
+  async function connected(next: api.Profile, isEncrypted: boolean | null) {
+    setProfile(next)
+    setEncrypted(isEncrypted)
+    setReadOnly(next.read_only)
+    setError('')
+    await refresh()
+  }
 
   const disconnect = () =>
     attempt(async () => {
-      setConfig(null)
+      setProfile(null)
+      setPending(null)
       setTables([])
       setFilter('')
       setResult(null)
       await api.disconnect()
     })
 
-  const run = () =>
+  const run = (sql = code, confirmation: api.Confirmation | null = null) =>
     attempt(async () => {
-      if (!engine || !code.trim()) return
+      if (!engine || !sql.trim()) return
       const start = performance.now()
       try {
-        setResult(await api.execute(code))
+        const answer = await api.execute(sql, confirmation)
+        if (answer.status === 'done') setResult(answer)
+        else setPending({ ...answer, sql })
       } catch (e) {
         setResult(null)
         throw e
@@ -75,6 +89,14 @@ export function App() {
         setElapsed(performance.now() - start)
       }
     })
+
+  const unlock = (typed: string) => {
+    setUnlocking(false)
+    return attempt(async () => {
+      await api.allowWrites(typed)
+      setReadOnly(false)
+    })
+  }
 
   const refresh = () => attempt(async () => setTables(await api.listTables()))
 
@@ -102,7 +124,8 @@ export function App() {
     return [...groups]
   }, [tables, filter])
 
-  if (!config) return <ConnectForm busy={busy} error={error} onConnect={connect} />
+  if (!profile) return <Profiles onConnected={connected} />
+  const where = api.describeTarget(profile.target)
 
   function openTable({ schema, name }: api.Table) {
     const quote = (id: string) =>
@@ -112,16 +135,23 @@ export function App() {
   }
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${sidebar}px 1px minmax(0, 1fr)` }}>
+    <div className="app" data-env={profile.environment} style={{ gridTemplateColumns: `${sidebar}px 1px minmax(0, 1fr)` }}>
       <header className="topbar">
         <Mark />
         <h1>Balam</h1>
-        <p className="connection" title={target(config)}>
-          <strong>{ENGINES[config.engine]}</strong> <span>{target(config)}</span>
+        <EnvBadge env={profile.environment} />
+        <p className="connection" title={`${api.ENGINES[profile.target.engine]}: ${where}`}>
+          <strong>{profile.name}</strong> <span>{where}</span>
         </p>
+        {encrypted !== null && (
+          <span className={encrypted ? 'tls' : 'tls warn'}><Icon name={encrypted ? 'encrypted' : 'unencrypted'} />{encrypted ? 'Cifrada' : 'Sin cifrar'}</span>
+        )}
+        {readOnly && (
+          <button onClick={() => setUnlocking(true)} disabled={busy} title="Permitir escrituras en esta sesión"><Icon name="read-only" />Solo lectura</button>
+        )}
         <SettingsButton />
         <button onClick={disconnect} disabled={busy}><Icon name="disconnect" />Desconectar</button>
-        <button className="primary" onClick={run} disabled={busy || !code.trim()}>
+        <button className="primary" onClick={() => run()} disabled={busy || !code.trim()}>
           <Icon name="run" />Ejecutar <kbd>{RUN_KEY}</kbd>
         </button>
       </header>
@@ -222,6 +252,33 @@ export function App() {
         )}
         <span className="end">{count(tables.length, 'tabla', 'tablas')}</span>
       </footer>
+
+      <ConfirmDialog
+        open={!!pending}
+        title={pending ? QUESTIONS[pending.risk] : ''}
+        env={profile.environment}
+        target={where}
+        sql={pending?.sql ?? ''}
+        action="Ejecutar"
+        typeToConfirm={pending?.type_name ?? undefined}
+        onCancel={() => setPending(null)}
+        onConfirm={(typed) => {
+          const { sql, token } = pending!
+          setPending(null)
+          void run(sql, { token, typed })
+        }}
+      />
+      <ConfirmDialog
+        open={unlocking}
+        title="Permitir escrituras"
+        env={profile.environment}
+        target={where}
+        sql="Balam abrirá una conexión nueva con permiso de escritura. Se pierden las tablas temporales y lo que haya en una transacción abierta. Dura hasta que te desconectes."
+        action="Permitir escrituras"
+        typeToConfirm={profile.critical ? api.databaseName(profile.target) : undefined}
+        onCancel={() => setUnlocking(false)}
+        onConfirm={unlock}
+      />
     </div>
   )
 }

@@ -7,20 +7,33 @@
 ![Balam mostrando el resultado de una consulta](docs/captura.png)
 
 > [!WARNING]
-> Balam está empezando (v0.1). Úsalo con cuidado en bases de producción: ejecuta lo que escribas, sin pedir confirmación.
+> Balam está empezando (v0.1). Sus protecciones evitan descuidos, pero no sustituyen un usuario con permisos limitados ni un respaldo.
 
 ## Qué hace hoy
 
-- Conecta a **PostgreSQL**, **MySQL / MariaDB** y **SQLite**.
-- Lista tablas y vistas.
-- Editor SQL con resaltado y autocompletado de tablas; `Ctrl/Cmd + Enter` ejecuta todo el editor.
-- Muestra hasta 1000 filas por consulta.
-- Mantiene una sola conexión por sesión, así que las transacciones siguen abiertas entre ejecuciones.
-- No guarda contraseñas ni manda telemetría.
+- Conecta a **PostgreSQL**, **MySQL / MariaDB** y **SQLite**, con TLS verificable, CA propia y certificado de cliente.
+- Guarda conexiones por entorno: local, pruebas y producción. Producción lleva un borde rojo en toda la ventana.
+- **Solo lectura** en dos capas: Balam analiza el SQL y el servidor abre la sesión en solo lectura. Activado por omisión en producción.
+- **Confirma** antes de `DROP`, `TRUNCATE` y `UPDATE` o `DELETE` sin `WHERE`; en producción, antes de cualquier escritura.
+- Comparte conexiones con tu equipo en un archivo sin usuarios ni contraseñas.
+- Lista tablas y vistas; editor SQL con resaltado y autocompletado. `Ctrl/Cmd + Enter` ejecuta todo el editor.
+- Muestra hasta 1000 filas por consulta y mantiene una sola conexión por sesión.
+
+## Tus datos
+
+Balam no tiene servidor, cuentas ni telemetría. Solo se conecta a las bases que configuras; CI comprueba que, al abrir sin perfiles, no usa la red.
+
+| Qué | Dónde |
+|---|---|
+| Perfiles (servidor, usuario, opciones; nunca contraseñas) | Linux: `~/.config/io.github.hugorodriguezdev.balam/profiles.json`<br>macOS: `~/Library/Application Support/io.github.hugorodriguezdev.balam/`<br>Windows: `%APPDATA%\io.github.hugorodriguezdev.balam\` |
+| Contraseñas | Llavero del sistema, servicio `balam`. Sin llavero, Balam las pide cada vez |
+| Paleta elegida | Almacenamiento local de la ventana |
+
+Balam no escribe logs, historial, resultados ni consultas en disco. Para borrar todo, elimina cada perfil desde Balam (eso quita también su contraseña) y después borra la carpeta. Los archivos de equipo incluyen nombres de servidores: guárdalos en un lugar privado.
 
 ## Lo que sigue
 
-El plan está dividido en seis fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
+El plan está dividido en siete fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
 
 ## Desarrollo
 
@@ -33,7 +46,7 @@ npm run tauri build   # genera los instaladores
 cargo test            # prueba el núcleo; no necesita los requisitos de Tauri
 ```
 
-Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servidores, define `BALAM_TEST_PG_PORT` y `BALAM_TEST_MYSQL_PORT` con usuario, contraseña y base `balam`. Las pruebas crean y borran la tabla `jaguares`.
+Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servidores, define `BALAM_TEST_PG_PORT` y `BALAM_TEST_MYSQL_PORT` con usuario, contraseña y base `balam`. Las pruebas crean y borran las tablas `jaguares` y `guardias`. Para TLS, usa `scripts/tls-servers.sh start <carpeta>` y define `BALAM_TEST_TLS_DIR` con esa carpeta.
 
 | Carpeta | Contenido |
 |---|---|

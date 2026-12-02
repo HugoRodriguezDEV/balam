@@ -1,0 +1,164 @@
+import * as api from './api'
+import { ENVIRONMENTS, type Environment } from './design/EnvBadge'
+import { Icon } from './design/Icon'
+
+const PORTS = { postgres: 5432, mysql: 3306 }
+
+type Props = {
+  profile: api.Profile
+  onChange: (p: api.Profile) => void
+  password: string
+  onPassword: (p: string) => void
+  remember: boolean
+  onRemember: (r: boolean) => void
+}
+
+export function ProfileForm({ profile, onChange, password, onPassword, remember, onRemember }: Props) {
+  const { target } = profile
+  const set = (change: Partial<api.Profile>) => onChange({ ...profile, ...change })
+  const setServer = (change: Partial<api.Server>) => set({ target: { ...target, ...change } as api.Target })
+  const server = target.engine === 'sqlite' ? null : target
+
+  function setEnvironment(environment: Environment) {
+    if (environment !== 'production') return set({ environment })
+    set({
+      environment,
+      read_only: true,
+      critical: true,
+      target: server ? { ...server, tls: { ...server.tls, mode: 'verify-full' } } : target,
+    })
+  }
+
+  function setEngine(engine: api.Engine) {
+    if (engine === 'sqlite') return set({ target: { engine, path: '' } })
+    set({
+      target: {
+        host: 'localhost',
+        user: '',
+        database: '',
+        timeout_secs: 10,
+        tls: { mode: profile.environment === 'production' ? 'verify-full' : 'preferred', ca: null, cert: null, key: null },
+        ...server,
+        engine,
+        port: PORTS[engine],
+      },
+    })
+  }
+
+  const warnings = weakPoints(profile)
+
+  return (
+    <>
+      <label>Nombre<input value={profile.name} onChange={(e) => set({ name: e.target.value })} required /></label>
+      <fieldset className="choices">
+        <legend>Entorno</legend>
+        {(Object.keys(ENVIRONMENTS) as Environment[]).map((id) => (
+          <label key={id} className={`choice-${id}`}>
+            <input type="radio" name="environment" checked={profile.environment === id} onChange={() => setEnvironment(id)} />
+            <span className="choice"><Icon name={`env-${id}`} />{ENVIRONMENTS[id]}</span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="choices">
+        <legend>Motor</legend>
+        {(Object.keys(api.ENGINES) as api.Engine[]).map((id) => (
+          <label key={id}>
+            <input type="radio" name="engine" checked={target.engine === id} onChange={() => setEngine(id)} />
+            {api.ENGINES[id]}
+          </label>
+        ))}
+      </fieldset>
+
+      {target.engine === 'sqlite' ? (
+        <FileField label="Archivo" value={target.path} required onChange={(path) => set({ target: { engine: 'sqlite', path: path ?? '' } })} />
+      ) : (
+        <>
+          <div className="row">
+            <label>Servidor<input value={target.host} onChange={(e) => setServer({ host: e.target.value })} spellCheck={false} required /></label>
+            <label>
+              Puerto
+              <input type="number" min={1} max={65535} value={target.port || ''} onChange={(e) => setServer({ port: e.target.valueAsNumber || 0 })} required />
+            </label>
+          </div>
+          <label>Base de datos<input value={target.database} onChange={(e) => setServer({ database: e.target.value })} spellCheck={false} required /></label>
+          <div className="pair">
+            <label>Usuario<input value={target.user} onChange={(e) => setServer({ user: e.target.value })} spellCheck={false} autoComplete="off" required /></label>
+            <label>
+              Contraseña
+              <input type="password" value={password} onChange={(e) => onPassword(e.target.value)} placeholder={profile.id ? 'Sin cambios' : ''} autoComplete="new-password" />
+            </label>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />
+            Guardar la contraseña en el llavero del sistema
+          </label>
+        </>
+      )}
+
+      <fieldset className="checks">
+        <legend>Protecciones</legend>
+        <label className="check">
+          <input type="checkbox" checked={profile.read_only} onChange={(e) => set({ read_only: e.target.checked })} />
+          Abrir en solo lectura
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={profile.critical} onChange={(e) => set({ critical: e.target.checked })} />
+          Confirmar cada escritura
+        </label>
+        <p className="hint">
+          Solo lectura evita descuidos, pero una función del servidor puede tener efectos que Balam no ve. Un usuario con permisos limitados es la mejor defensa.
+        </p>
+      </fieldset>
+
+      {server && (
+        <details>
+          <summary>Cifrado y tiempo de espera</summary>
+          <label>
+            TLS
+            <select value={server.tls.mode} onChange={(e) => setServer({ tls: { ...server.tls, mode: e.target.value as api.TlsMode } })}>
+              {(Object.keys(api.TLS_MODES) as api.TlsMode[]).map((id) => <option key={id} value={id}>{api.TLS_MODES[id]}</option>)}
+            </select>
+          </label>
+          <FileField label="Certificado de la CA (opcional)" value={server.tls.ca} onChange={(ca) => setServer({ tls: { ...server.tls, ca } })} />
+          <FileField label="Certificado de cliente (opcional)" value={server.tls.cert} onChange={(cert) => setServer({ tls: { ...server.tls, cert } })} />
+          <FileField label="Llave del cliente (opcional)" value={server.tls.key} onChange={(key) => setServer({ tls: { ...server.tls, key } })} />
+          <label>
+            Segundos de espera al conectar
+            <input type="number" min={1} max={300} value={server.timeout_secs || ''} onChange={(e) => setServer({ timeout_secs: e.target.valueAsNumber || 0 })} required />
+          </label>
+        </details>
+      )}
+      {warnings.map((w) => <p key={w} className="notice warning" role="status"><Icon name="warning" /><span>{w}</span></p>)}
+    </>
+  )
+}
+
+function weakPoints({ environment, target, read_only, critical, team }: api.Profile) {
+  const out: string[] = []
+  const tls = target.engine === 'sqlite' ? null : target.tls.mode
+  if (environment === 'production') {
+    if (tls && tls !== 'verify-full') out.push('Con este modo de TLS, alguien en la red podría hacerse pasar por producción.')
+    if (!read_only) out.push('Producción se abrirá con permiso de escritura.')
+    if (!critical) out.push('Las escrituras comunes en producción no pedirán confirmación.')
+  }
+  if (team) {
+    const lowered =
+      (team.read_only && !read_only) ||
+      (team.critical && !critical) ||
+      (team.environment === 'production' && environment !== 'production') ||
+      (tls && api.weakerTls(tls, team.tls))
+    if (lowered) out.push('Este perfil tiene menos protecciones que las definidas por tu equipo.')
+  }
+  return out
+}
+
+type FileProps = { label: string; value: string | null; required?: boolean; onChange: (path: string | null) => void }
+
+function FileField({ label, value, required, onChange }: FileProps) {
+  return (
+    <div className="file">
+      <label>{label}<input value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} spellCheck={false} required={required} /></label>
+      <button type="button" aria-label={`Elegir ${label.toLowerCase()}`} onClick={async () => { const path = await api.pickFile(); if (path) onChange(path) }}>Elegir…</button>
+    </div>
+  )
+}
