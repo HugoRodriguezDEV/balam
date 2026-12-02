@@ -82,7 +82,15 @@ async fn exercise(config: ConnectionConfig, binary: &str) {
         r.rows
     );
 
-    assert!(s.execute("SELECT * FROM no_existe").await.is_err());
+    let error = s
+        .execute("SELECT * FROM no_existe")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no_existe") && !error.contains("at line"),
+        "{error}"
+    );
     assert!(
         s.tables()
             .await

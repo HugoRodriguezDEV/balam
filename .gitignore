@@ -5,3 +5,8 @@ src-tauri/gen/
 .env*
 *.db
 *.sqlite
+*.dump
+*.bak
+*.pem
+*.key
+*.balam.json

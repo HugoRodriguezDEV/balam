@@ -1,0 +1,68 @@
+/* Única fuente de colores, tipografía, espacio y movimiento. Documentado en DESIGN.md. */
+:root {
+  color-scheme: dark;
+
+  /* Paleta Obsidiana: negro neutro. El color se reserva para entornos, estados y SQL. */
+
+  /* Superficies */
+  --bg: #0a0a0b;
+  --panel: #111113;
+  --raised: #1b1b1e;
+  --border: #2a2a2e;
+  --control: #6b6b73;
+  --line-active: #ffffff08;
+  --selection: #7fb4ff38;
+
+  /* Texto */
+  --text: #ededef;
+  --muted: #9b9ba3;
+
+  /* Marca y acción principal */
+  --accent: #ededef;
+  --accent-hover: #ffffff;
+  --on-accent: #0a0a0b;
+
+  /* Estados */
+  --danger: #ff9480;
+  --warning: #f2cf63;
+  --success: #8fce8a;
+  --info: #8fbcff;
+
+  /* Entornos: siempre con icono y nombre, nunca solo color */
+  --env-local: #8fce8a;
+  --env-staging: #8fbcff;
+  --env-production: #ff6b57;
+  --on-env: #0a0a0b;
+
+  /* Sintaxis SQL */
+  --syntax-keyword: #7fb4ff;
+  --syntax-string: #a9c77d;
+  --syntax-number: #7fc4c9;
+  --syntax-type: #e7a98f;
+
+  /* Tipografía */
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 20px;
+
+  /* Espacio y forma */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --radius: 4px;
+  --control-height: 30px;
+  --row-height: 27px;
+
+  /* Movimiento: solo respuesta al puntero, nunca en acciones de teclado */
+  --shadow: 0 12px 32px #000000a6;
+  --scrim: #000000a6;
+  --press: 140ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  font: var(--text-md) / 1.45 var(--sans);
+}
