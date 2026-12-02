@@ -12,8 +12,17 @@ pub const MAX_ROWS: usize = 1000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(transparent)]
+    #[error("{}", describe(.0))]
     Database(#[from] sqlx::Error),
+}
+
+/// Solo el mensaje del servidor: el texto de `sqlx` agrega la línea del código
+/// fuente de PostgreSQL, que se confunde con una línea de la consulta.
+fn describe(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(e) => e.message().to_owned(),
+        other => other.to_string(),
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
