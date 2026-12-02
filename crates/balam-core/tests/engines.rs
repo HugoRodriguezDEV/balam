@@ -39,6 +39,7 @@ fn server(var: &str) -> Option<Server> {
         database: "balam".into(),
         tls: Tls::default(),
         timeout_secs: 10,
+        ssh: None,
     })
 }
 
@@ -308,6 +309,7 @@ async fn silent_server_times_out() {
         database: "balam".into(),
         tls: Tls::default(),
         timeout_secs: 1,
+        ssh: None,
     };
     for target in [Target::Postgres(s.clone()), Target::Mysql(s)] {
         let Err(e) = Session::connect(&target, "", OPEN).await else {
@@ -335,6 +337,7 @@ async fn tls() {
                 ..Tls::default()
             },
             timeout_secs: 10,
+            ssh: None,
         };
         if pg {
             Target::Postgres(s)

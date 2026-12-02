@@ -43,6 +43,7 @@ fn servers() -> Vec<Target> {
             database: "balam".into(),
             tls: Tls::default(),
             timeout_secs: 10,
+            ssh: None,
         })
     };
     let pg = server("BALAM_TEST_PG_PORT").map(Target::Postgres);

@@ -8,7 +8,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Guard, Result, Target, sharing::SharedProfile};
+use crate::{Error, Guard, Result, Target, sharing::SharedProfile, ssh::Auth};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -108,16 +108,41 @@ const VERSION: u32 = 1;
 /// enviarse a otro destino, aunque el perfil cambie.
 fn secret_key(p: &Profile) -> String {
     match p.target.server() {
-        Some(s) => format!(
-            "{}:{:?}:{}@{}:{}",
-            p.id,
-            p.target.engine(),
-            s.user,
-            s.host,
-            s.port
-        ),
+        Some(s) => {
+            let key = format!(
+                "{}:{:?}:{}@{}:{}",
+                p.id,
+                p.target.engine(),
+                s.user,
+                s.host,
+                s.port
+            );
+            // `10.0.0.5` detrás de otro bastión es otro servidor.
+            match &s.ssh {
+                Some(ssh) => format!("{key}:via:{}:{}", ssh.host, ssh.port),
+                None => key,
+            }
+        }
         None => p.id.clone(),
     }
+}
+
+/// Incluye el método: la frase de una llave nunca se envía como contraseña.
+fn ssh_key(p: &Profile) -> Option<String> {
+    let ssh = p.target.server()?.ssh.as_ref()?;
+    let method = match &ssh.auth {
+        Auth::Agent => return None,
+        Auth::Key { path } => format!("key:{path}"),
+        Auth::Password => "password".into(),
+    };
+    Some(format!(
+        "{}:ssh:{}@{}:{}:{method}",
+        p.id, ssh.user, ssh.host, ssh.port
+    ))
+}
+
+fn secret_keys(p: &Profile) -> Vec<String> {
+    std::iter::once(secret_key(p)).chain(ssh_key(p)).collect()
 }
 
 pub struct Store {
@@ -162,10 +187,9 @@ impl Store {
     /// Devuelve un aviso si el perfil se guardó pero el llavero falló.
     pub fn save(&mut self, profile: Profile, password: Option<&str>) -> Result<Option<String>> {
         let key = secret_key(&profile);
-        let stale = self
-            .get(&profile.id)
-            .map(secret_key)
-            .filter(|old| *old != key);
+        let keep = secret_keys(&profile);
+        let mut stale = self.get(&profile.id).map(secret_keys).unwrap_or_default();
+        stale.retain(|old| !keep.contains(old));
         let mut profiles = self.file.profiles.clone();
         match profiles.iter_mut().find(|p| p.id == profile.id) {
             Some(old) => *old = profile,
@@ -173,9 +197,7 @@ impl Store {
         }
         self.replace(profiles)?;
 
-        if let Some(old) = stale
-            && let Err(e) = self.secrets.delete(&old)
-        {
+        if let Err(e) = self.forget(&stale) {
             return Ok(Some(format!(
                 "{e}. No se pudo borrar la contraseña anterior."
             )));
@@ -190,17 +212,38 @@ impl Store {
 
     /// Borra el perfil y su contraseña. Devuelve un aviso si el llavero falló.
     pub fn delete(&mut self, id: &str) -> Result<Option<String>> {
-        let Some(key) = self.get(id).map(secret_key) else {
+        let Some(keys) = self.get(id).map(secret_keys) else {
             return Ok(None);
         };
         let mut profiles = self.file.profiles.clone();
         profiles.retain(|p| p.id != id);
         self.replace(profiles)?;
         Ok(self
-            .secrets
-            .delete(&key)
+            .forget(&keys)
             .err()
             .map(|e| format!("{e}. No se pudo borrar la contraseña guardada.")))
+    }
+
+    /// Intenta borrar todas aunque alguna falle.
+    fn forget(&self, keys: &[String]) -> Result<()> {
+        let mut result = Ok(());
+        for key in keys {
+            result = result.and(self.secrets.delete(key));
+        }
+        result
+    }
+
+    /// Contraseña SSH o frase de la llave. `None` si no hay o no se usa.
+    pub fn ssh_secret(&self, profile: &Profile) -> Result<Option<String>> {
+        ssh_key(profile).map_or(Ok(None), |k| self.secrets.get(&k))
+    }
+
+    /// Guarda el secreto SSH de un perfil ya guardado.
+    pub fn set_ssh_secret(&self, id: &str, secret: &str) -> Result<()> {
+        match self.get(id).and_then(ssh_key) {
+            Some(key) => self.secrets.set(&key, secret),
+            None => Ok(()),
+        }
     }
 
     pub fn password(&self, profile: &Profile) -> Result<Option<String>> {

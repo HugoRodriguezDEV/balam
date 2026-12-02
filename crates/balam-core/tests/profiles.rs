@@ -9,6 +9,7 @@ use balam_core::{
     Error, Result, Server, Target, Tls, TlsMode,
     profiles::{Environment, Keychain, Profile, Secrets, Store},
     sharing,
+    ssh::{Auth, Ssh},
 };
 
 #[derive(Clone, Default)]
@@ -59,6 +60,7 @@ fn profile(host: &str) -> Profile {
                 key: Some("/ruta/inventada/llave.pem".into()),
             },
             timeout_secs: 10,
+            ssh: None,
         }),
         read_only: true,
         critical: true,
@@ -199,4 +201,47 @@ fn real_keychain() {
     Keychain.delete(key).unwrap();
     Keychain.delete(key).unwrap();
     assert_eq!(Keychain.get(key).unwrap(), None);
+}
+
+/// Cada secreto queda atado a su servidor SSH y a su método, y nada de SSH se comparte.
+#[test]
+fn ssh_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Memory::default();
+    let mut store = Store::open(dir.path().join("p.json"), Box::new(keys.clone())).unwrap();
+    let with = |host: &str, auth: Auth| {
+        let mut p = profile("10.0.0.5");
+        if let Target::Postgres(s) = &mut p.target {
+            s.ssh = Some(Ssh {
+                host: host.into(),
+                port: 22,
+                user: "persona-inventada".into(),
+                auth,
+            });
+        }
+        p
+    };
+    let a = with("bastion-a", Auth::Password);
+    store.save(a.clone(), Some("base")).unwrap();
+    store.set_ssh_secret("p1", "puente").unwrap();
+    assert_eq!(store.password(&a).unwrap().as_deref(), Some("base"));
+    assert_eq!(store.ssh_secret(&a).unwrap().as_deref(), Some("puente"));
+
+    let shared = sharing::export(&[&a]).unwrap();
+    assert!(!shared.contains("inventada") && !shared.contains("bastion"));
+
+    // La misma dirección detrás de otro bastión es otro servidor.
+    let b = with("bastion-b", Auth::Password);
+    assert_eq!(store.password(&b).unwrap(), None);
+    assert_eq!(store.ssh_secret(&b).unwrap(), None);
+    // Una frase nunca se usa como contraseña, ni al revés.
+    let path = "/ruta/inventada".into();
+    let key = with("bastion-a", Auth::Key { path });
+    assert_eq!(store.ssh_secret(&key).unwrap(), None);
+
+    store.save(b, None).unwrap();
+    assert!(
+        keys.0.lock().unwrap().is_empty(),
+        "se olvidan los anteriores"
+    );
 }

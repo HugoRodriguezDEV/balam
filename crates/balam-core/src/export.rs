@@ -8,7 +8,7 @@ use sqlx::{AssertSqlSafe, Column, Either, Row, TypeInfo, ValueRef};
 
 use crate::{
     Error, Result, Risk, Session,
-    conn::{Conn, QueryResult, cell},
+    conn::{Conn, QueryResult, Raw, cell, watched},
     grid::PageRequest,
     policy,
 };
@@ -283,9 +283,9 @@ async fn write_query(conn: &mut Conn, sql: &str, format: Format, path: &Path) ->
             Ok(rows)
         }};
     }
-    match conn {
-        Conn::Postgres(c) => write!(c),
-        Conn::Mysql(c) => write!(c),
-        Conn::Sqlite(c) => write!(c),
-    }
+    watched!(conn, raw => match raw {
+        Raw::Postgres(c) => write!(c),
+        Raw::Mysql(c) => write!(c),
+        Raw::Sqlite(c) => write!(c),
+    })
 }

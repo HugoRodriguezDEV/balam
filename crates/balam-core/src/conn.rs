@@ -1,6 +1,7 @@
 //! Conexión física: abre, ejecuta y cancela. Sin reglas de seguridad; esas están en `session`.
 
 use std::{
+    net::Ipv4Addr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,7 +18,10 @@ use sqlx::{
     sqlite::SqliteConnectOptions,
 };
 
-use crate::{Error, Result, Server, Target, TlsMode};
+use crate::{
+    Error, Result, Server, Target, TlsMode,
+    ssh::{Prompter, Tunnel},
+};
 
 /// Máximo de filas que se devuelven a la interfaz por ejecución.
 pub const MAX_ROWS: usize = 1000;
@@ -34,7 +38,108 @@ pub struct QueryResult {
     pub truncated: bool,
 }
 
-pub(crate) enum Conn {
+/// Cómo llegar a la base: destino, contraseña y túnel. Todas las conexiones de una
+/// sesión comparten el mismo, para no repetir el segundo factor.
+#[derive(Clone)]
+pub struct Link {
+    pub target: Target,
+    password: String,
+    tunnel: Option<Arc<Tunnel>>,
+}
+
+impl Link {
+    pub async fn open(
+        target: &Target,
+        password: &str,
+        ssh_secret: Option<&str>,
+        prompter: &Prompter,
+    ) -> Result<Self> {
+        let tunnel = match target.server().and_then(|s| Some((s, s.ssh.as_ref()?))) {
+            Some((s, ssh)) => {
+                let to = (s.host.as_str(), s.port);
+                let tunnel = Tunnel::open(ssh, ssh_secret, to, s.timeout_secs, prompter).await?;
+                Some(Arc::new(tunnel))
+            }
+            None => None,
+        };
+        Ok(Self::with_tunnel(target, password, tunnel))
+    }
+
+    pub fn with_tunnel(target: &Target, password: &str, tunnel: Option<Arc<Tunnel>>) -> Self {
+        Self {
+            target: target.clone(),
+            password: password.to_owned(),
+            tunnel,
+        }
+    }
+
+    pub(crate) fn with_database(&self, database: &str) -> Self {
+        let mut link = self.clone();
+        if let Target::Postgres(s) | Target::Mysql(s) = &mut link.target {
+            s.database = database.to_owned();
+        }
+        link
+    }
+
+    /// Espera `f`, pero se rinde si el servidor dejó de existir para la red.
+    /// Una VPN caída no cierra la conexión: sin esto, la consulta esperaría sin fin.
+    pub(crate) async fn watch<T>(&self, f: impl Future<Output = Result<T>>) -> Result<T> {
+        tokio::select! {
+            r = f => r,
+            _ = self.gone() => Err(Error::Lost),
+        }
+    }
+
+    /// Termina solo si la red se cayó: unos 50 s en el peor caso.
+    async fn gone(&self) {
+        // El túnel ya vigila su conexión con mensajes propios; SQLite no usa red.
+        let (Some(server), None) = (self.target.server(), &self.tunnel) else {
+            return std::future::pending().await;
+        };
+        let wait = Duration::from_secs(5);
+        let mut failures = 0;
+        while failures < 2 {
+            let pause = if failures == 0 { 30 } else { 1 };
+            tokio::time::sleep(Duration::from_secs(pause)).await;
+            // Una conexión completa: las que se abren a medias ensucian el registro del
+            // servidor, y MySQL acaba bloqueando al equipo que las hace.
+            if let Ok(Ok(conn)) = tokio::time::timeout(wait, Raw::open(self, true)).await {
+                let _ = tokio::time::timeout(wait, conn.close()).await;
+                failures = 0;
+                continue;
+            }
+            // Puede estar saturado o sin cupo; solo cuenta como caído si la red no responde.
+            let tcp = tokio::net::TcpStream::connect((server.host.as_str(), server.port));
+            match tokio::time::timeout(wait, tcp).await {
+                Ok(Ok(_)) => failures = 0,
+                _ => failures += 1,
+            }
+        }
+    }
+}
+
+pub(crate) struct Conn {
+    pub(crate) raw: Raw,
+    pub(crate) link: Link,
+    /// Ya no se puede usar: cualquier intento falla de inmediato en vez de esperar.
+    pub(crate) lost: bool,
+}
+
+/// Usa la conexión física con la red vigilada. El cuerpo puede usar `?`.
+macro_rules! watched {
+    ($conn:expr, $raw:ident => $body:expr) => {{
+        let conn: &mut crate::conn::Conn = $conn;
+        if conn.lost {
+            return Err(crate::Error::Lost);
+        }
+        let $raw = &mut conn.raw;
+        let result = conn.link.watch(async { $body }).await;
+        conn.settle(result)
+    }};
+}
+pub(crate) use watched;
+
+pub(crate) enum Raw {
     Postgres(sqlx::PgConnection),
     Mysql(sqlx::MySqlConnection),
     Sqlite(sqlx::SqliteConnection),
@@ -104,20 +209,11 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     })
 }
 
-impl Conn {
-    /// Abre con el límite de tiempo del perfil.
-    pub(crate) async fn connect(target: &Target, password: &str, read_only: bool) -> Result<Self> {
-        let open = Self::open(target, password, read_only);
-        match target.server() {
-            Some(s) => tokio::time::timeout(Duration::from_secs(s.timeout_secs), open)
-                .await
-                .map_err(|_| Error::Timeout(s.timeout_secs))?,
-            None => open.await,
-        }
-    }
-
-    async fn open(target: &Target, password: &str, read_only: bool) -> Result<Self> {
-        Ok(match target {
+impl Raw {
+    async fn open(link: &Link, read_only: bool) -> Result<Self> {
+        let password = link.password.as_str();
+        let tunnel = link.tunnel.as_ref().map(|t| t.port());
+        Ok(match &link.target {
             Target::Postgres(s) => {
                 let mut options = PgConnectOptions::new()
                     .host(&s.host)
@@ -133,6 +229,10 @@ impl Conn {
                         TlsMode::VerifyCa => PgSslMode::VerifyCa,
                         TlsMode::VerifyFull => PgSslMode::VerifyFull,
                     });
+                if let Some(port) = tunnel {
+                    // El certificado se sigue comprobando contra `host`, no contra el túnel.
+                    options = options.hostaddr(Ipv4Addr::LOCALHOST).port(port);
+                }
                 if let Some(ca) = file(&s.tls.ca) {
                     options = options.ssl_root_cert(ca);
                 }
@@ -158,6 +258,12 @@ impl Conn {
                         TlsMode::VerifyCa => MySqlSslMode::VerifyCa,
                         TlsMode::VerifyFull => MySqlSslMode::VerifyIdentity,
                     });
+                if let Some(port) = tunnel {
+                    options = options
+                        .host("127.0.0.1")
+                        .port(port)
+                        .tls_sni_servername(&s.host);
+                }
                 if let Some(ca) = file(&s.tls.ca) {
                     options = options.ssl_ca(ca);
                 }
@@ -166,7 +272,7 @@ impl Conn {
                 }
                 let mut conn = Self::Mysql(options.connect().await?);
                 if read_only {
-                    conn.run("SET SESSION TRANSACTION READ ONLY").await?;
+                    conn.fetch("SET SESSION TRANSACTION READ ONLY", 0).await?;
                 }
                 conn
             }
@@ -181,7 +287,7 @@ impl Conn {
         })
     }
 
-    pub(crate) async fn close(self) -> Result<()> {
+    async fn close(self) -> Result<()> {
         match self {
             Self::Postgres(c) => c.close().await?,
             Self::Mysql(c) => c.close().await?,
@@ -190,10 +296,59 @@ impl Conn {
         Ok(())
     }
 
+    async fn fetch(&mut self, sql: &str, limit: usize) -> Result<QueryResult> {
+        match self {
+            Self::Postgres(c) => run!(c, sql, limit),
+            Self::Mysql(c) => run!(c, sql, limit),
+            Self::Sqlite(c) => run!(c, sql, limit),
+        }
+    }
+}
+
+impl Conn {
+    /// Abre con el límite de tiempo del perfil.
+    pub(crate) async fn connect(link: &Link, read_only: bool) -> Result<Self> {
+        let open = Raw::open(link, read_only);
+        let raw = match link.target.server() {
+            Some(s) => tokio::time::timeout(Duration::from_secs(s.timeout_secs), open)
+                .await
+                .map_err(|_| Error::Timeout(s.timeout_secs))??,
+            None => open.await?,
+        };
+        Ok(Self {
+            raw,
+            link: link.clone(),
+            lost: false,
+        })
+    }
+
+    /// Un fallo de red deja la conexión inservible: el servidor pudo aplicar o no lo último.
+    pub(crate) fn settle<T>(&mut self, result: Result<T>) -> Result<T> {
+        match result {
+            Err(Error::Lost | Error::Database(sqlx::Error::Io(_)))
+                if self.link.target.server().is_some() =>
+            {
+                self.lost = true;
+                Err(Error::Lost)
+            }
+            other => other,
+        }
+    }
+
+    pub(crate) async fn close(self) -> Result<()> {
+        if self.lost {
+            return Ok(());
+        }
+        // Despedirse es cortesía: con la red caída no debe bloquear.
+        tokio::time::timeout(Duration::from_secs(5), self.raw.close())
+            .await
+            .unwrap_or(Ok(()))
+    }
+
     /// Lo necesario para cancelar desde fuera lo que esta conexión ejecute.
-    pub(crate) async fn canceller(&mut self, target: &Target, password: &str) -> Result<Canceller> {
-        let how = match self {
-            Self::Sqlite(c) => {
+    pub(crate) async fn canceller(&mut self) -> Result<Canceller> {
+        let how = match &mut self.raw {
+            Raw::Sqlite(c) => {
                 let flag = Arc::new(AtomicBool::new(false));
                 let seen = Arc::clone(&flag);
                 c.lock_handle()
@@ -201,19 +356,18 @@ impl Conn {
                     .set_progress_handler(1000, move || !seen.load(Ordering::Relaxed));
                 How::Flag(flag)
             }
-            Self::Postgres(_) => How::Sql(format!(
+            Raw::Postgres(_) => How::Sql(format!(
                 "SELECT pg_cancel_backend({})",
                 self.number("SELECT pg_backend_pid()").await?
             )),
-            Self::Mysql(_) => How::Sql(format!(
+            Raw::Mysql(_) => How::Sql(format!(
                 "KILL QUERY {}",
                 self.number("SELECT CONNECTION_ID()").await?
             )),
         };
         Ok(Canceller {
             how,
-            target: target.clone(),
-            password: password.to_owned(),
+            link: self.link.clone(),
             running: AtomicBool::new(false),
         })
     }
@@ -231,11 +385,7 @@ impl Conn {
     }
 
     pub(crate) async fn fetch(&mut self, sql: &str, limit: usize) -> Result<QueryResult> {
-        match self {
-            Self::Postgres(c) => run!(c, sql, limit),
-            Self::Mysql(c) => run!(c, sql, limit),
-            Self::Sqlite(c) => run!(c, sql, limit),
-        }
+        watched!(self, raw => raw.fetch(sql, limit).await)
     }
 }
 
@@ -262,8 +412,7 @@ enum How {
 /// Cancela la consulta en curso de una sesión, sin esperar a que termine.
 pub struct Canceller {
     how: How,
-    target: Target,
-    password: String,
+    link: Link,
     running: AtomicBool,
 }
 
@@ -293,7 +442,7 @@ impl Canceller {
         match &self.how {
             How::Flag(flag) => flag.store(true, Ordering::SeqCst),
             How::Sql(sql) => {
-                let mut conn = Conn::connect(&self.target, &self.password, false).await?;
+                let mut conn = Conn::connect(&self.link, false).await?;
                 // La consulta pudo terminar mientras se abría la conexión.
                 if !self.running.load(Ordering::SeqCst) {
                     return Ok(false);

@@ -128,6 +128,8 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
         .get(&shared.id)
         .and_then(|p| p.target.server().cloned());
     let server = Server {
+        // El bastión es un acceso personal: no viaja en el archivo.
+        ssh: old.as_ref().and_then(|s| s.ssh.clone()),
         host: shared.host.clone(),
         port: shared.port,
         database: shared.database.clone(),

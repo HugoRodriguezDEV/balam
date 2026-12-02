@@ -8,6 +8,7 @@ import { EnvBadge, ENVIRONMENTS, type Environment } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { ProfileForm } from './ProfileForm'
 import { SettingsButton } from './Settings'
+import { SshPrompt } from './SshPrompt'
 import { TeamDialog } from './TeamDialog'
 
 const blank = (): api.Profile => ({
@@ -22,6 +23,7 @@ const blank = (): api.Profile => ({
     database: '',
     tls: { mode: 'preferred', ca: null, cert: null, key: null },
     timeout_secs: 10,
+    ssh: null,
   },
   read_only: false,
   critical: false,
@@ -37,6 +39,7 @@ export function Profiles({ onConnected }: Props) {
   const [profiles, setProfiles] = useState<api.Profile[]>([])
   const [draft, setDraft] = useState(blank)
   const [password, setPassword] = useState('')
+  const [sshSecret, setSshSecret] = useState('')
   const [remember, setRemember] = useState(true)
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
@@ -75,11 +78,12 @@ export function Profiles({ onConnected }: Props) {
   function select(profile: api.Profile) {
     setDraft(profile)
     setPassword('')
+    setSshSecret('')
     setNotice(null)
   }
 
   async function save() {
-    const saved = await api.saveProfile(draft, remember && password ? password : null)
+    const saved = await api.saveProfile(draft, remember && password ? password : null, remember && sshSecret ? sshSecret : null)
     setDraft(saved.profile)
     if (saved.warning) setNotice({ kind: 'warning', text: saved.warning })
     await reload()
@@ -87,14 +91,14 @@ export function Profiles({ onConnected }: Props) {
     return saved
   }
 
-  async function open(profile: api.Profile, typed: string | null) {
-    const result = await api.connect(profile.id, typed)
+  async function open(profile: api.Profile, typed: string | null, secret: string | null) {
+    const result = await api.connect(profile.id, typed, secret)
     if (result.status === 'connected') return onConnected(profile, result.encrypted)
-    setAsking({ reason: result.reason, go: (p) => attempt(() => open(profile, p)) })
+    setAsking({ reason: result.reason, go: (p) => attempt(() => open(profile, p, secret)) })
   }
 
   async function test(typed: string | null) {
-    const result = await api.testConnection(draft, typed)
+    const result = await api.testConnection(draft, typed, sshSecret || null)
     if (result.status === 'needs-password') {
       return setAsking({ reason: result.reason, go: (p) => attempt(() => test(p)) })
     }
@@ -128,7 +132,7 @@ export function Profiles({ onConnected }: Props) {
                         aria-current={p.id === draft.id || undefined}
                         title={api.describeTarget(p.target)}
                         onClick={() => select(p)}
-                        onDoubleClick={() => attempt(() => open(p, null))}
+                        onDoubleClick={() => attempt(() => open(p, null, null))}
                       >
                         <Icon name={p.team ? 'users' : 'database'} /><span>{p.name}</span>
                       </button>
@@ -156,7 +160,7 @@ export function Profiles({ onConnected }: Props) {
           aria-busy={busy}
           onSubmit={(e: FormEvent) => {
             e.preventDefault()
-            void attempt(async () => open((await save()).profile, password || null))
+            void attempt(async () => open((await save()).profile, password || null, sshSecret || null))
           }}
         >
           <header>
@@ -175,6 +179,8 @@ export function Profiles({ onConnected }: Props) {
             onChange={setDraft}
             password={password}
             onPassword={setPassword}
+            sshSecret={sshSecret}
+            onSshSecret={setSshSecret}
             remember={remember}
             onRemember={setRemember}
           />
@@ -186,7 +192,7 @@ export function Profiles({ onConnected }: Props) {
               disabled={busy}
               onClick={(e) => e.currentTarget.form!.reportValidity() && attempt(async () => {
                 if (!(await save()).warning) setNotice({ kind: 'success', text: 'Conexión guardada.' })
-                if (remember) setPassword('')
+                if (remember) { setPassword(''); setSshSecret('') }
               })}
             >
               Guardar
@@ -196,9 +202,10 @@ export function Profiles({ onConnected }: Props) {
         </form>
       </main>
 
+      <SshPrompt />
       <PasswordDialog asking={asking} onClose={() => setAsking(null)} />
       <Dialog open={deleting} title={`Eliminar “${draft.name}”`} onClose={() => setDeleting(false)}>
-        <p>Se borran el perfil y su contraseña del llavero. La base de datos no cambia.</p>
+        <p>Se borran el perfil y sus contraseñas del llavero. La base de datos no cambia.</p>
         <footer>
           <button data-initial-focus onClick={() => setDeleting(false)}>Cancelar</button>
           <button

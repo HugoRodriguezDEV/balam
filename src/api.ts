@@ -1,9 +1,16 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import type { Environment } from './design/EnvBadge'
 
 export type TlsMode = 'disabled' | 'preferred' | 'required' | 'verify-ca' | 'verify-full'
 export type Tls = { mode: TlsMode; ca: string | null; cert: string | null; key: string | null }
-export type Server = { host: string; port: number; user: string; database: string; tls: Tls; timeout_secs: number }
+export type Server = { host: string; port: number; user: string; database: string; tls: Tls; timeout_secs: number; ssh: Ssh | null }
+export type SshAuth = { type: 'agent' } | { type: 'key'; path: string } | { type: 'password' }
+export type Ssh = { host: string; port: number; user: string; auth: SshAuth }
+export type Prompt =
+  | { kind: 'host-key'; host: string; fingerprint: string }
+  | { kind: 'questions'; title: string; instructions: string; questions: { text: string; echo: boolean }[] }
+export type Asked = { id: number; prompt: Prompt }
 export type Target =
   | ({ engine: 'postgres' | 'mysql' } & Server)
   | { engine: 'sqlite'; path: string }
@@ -86,12 +93,15 @@ export type Entry = {
 export type Favorite = { id: number; name: string; folder: string; sql: string; profile_id: string | null }
 
 export const listProfiles = () => invoke<Profile[]>('profiles')
-export const saveProfile = (profile: Profile, password: string | null) =>
-  invoke<{ profile: Profile; warning: string | null }>('save_profile', { profile, password })
+export const saveProfile = (profile: Profile, password: string | null, sshSecret: string | null) =>
+  invoke<{ profile: Profile; warning: string | null }>('save_profile', { profile, password, sshSecret })
 export const deleteProfile = (id: string) => invoke<string | null>('delete_profile', { id })
-export const connect = (id: string, password: string | null) => invoke<Connection>('connect', { id, password })
-export const testConnection = (profile: Profile, password: string | null) =>
-  invoke<Connection>('test_connection', { profile, password })
+export const connect = (id: string, password: string | null, sshSecret: string | null) =>
+  invoke<Connection>('connect', { id, password, sshSecret })
+export const onPrompt = (handler: (asked: Asked) => void) => listen<Asked>('ssh-prompt', (e) => handler(e.payload))
+export const answerPrompt = (id: number, answers: string[] | null) => invoke<void>('answer_prompt', { id, answers })
+export const testConnection = (profile: Profile, password: string | null, sshSecret: string | null) =>
+  invoke<Connection>('test_connection', { profile, password, sshSecret })
 export const disconnect = () => invoke<void>('disconnect')
 export const listTables = () => invoke<Table[]>('tables')
 export const listDatabases = () => invoke<string[]>('databases')

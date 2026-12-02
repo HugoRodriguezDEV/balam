@@ -10,7 +10,7 @@ use sqlx::{AssertSqlSafe, Row};
 use crate::{
     Confirmation, Engine, Error, Execution, Result, Risk, Session, TxState,
     catalog::{literal, quote},
-    conn::Conn,
+    conn::{Conn, Raw, watched},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,12 +171,14 @@ impl Stmt {
                 }
             }};
         }
-        match conn {
-            Conn::Postgres(c) => each!(c),
-            Conn::Mysql(c) => each!(c),
-            Conn::Sqlite(c) => each!(c),
-        }
-        Ok(())
+        watched!(conn, raw => {
+            match raw {
+                Raw::Postgres(c) => each!(c),
+                Raw::Mysql(c) => each!(c),
+                Raw::Sqlite(c) => each!(c),
+            }
+            Ok(())
+        })
     }
 
     fn new(engine: Engine) -> Self {
@@ -667,11 +669,11 @@ fn unchanged(s: &mut Stmt, columns: &[GridColumn], old: &Values) -> Result<()> {
 }
 
 async fn execute(conn: &mut Conn, s: &Stmt) -> Result<u64> {
-    Ok(match conn {
-        Conn::Postgres(c) => bound!(s).execute(c).await?.rows_affected(),
-        Conn::Mysql(c) => bound!(s).execute(c).await?.rows_affected(),
-        Conn::Sqlite(c) => bound!(s).execute(c).await?.rows_affected(),
-    })
+    watched!(conn, raw => Ok(match raw {
+        Raw::Postgres(c) => bound!(s).execute(c).await?.rows_affected(),
+        Raw::Mysql(c) => bound!(s).execute(c).await?.rows_affected(),
+        Raw::Sqlite(c) => bound!(s).execute(c).await?.rows_affected(),
+    }))
 }
 
 async fn fetch(conn: &mut Conn, s: &Stmt, columns: &[GridColumn]) -> Result<Vec<Vec<Cell>>> {
@@ -697,9 +699,9 @@ async fn fetch(conn: &mut Conn, s: &Stmt, columns: &[GridColumn]) -> Result<Vec<
             out
         }};
     }
-    Ok(match conn {
-        Conn::Postgres(c) => rows!(c),
-        Conn::Mysql(c) => rows!(c),
-        Conn::Sqlite(c) => rows!(c),
-    })
+    watched!(conn, raw => Ok(match raw {
+        Raw::Postgres(c) => rows!(c),
+        Raw::Mysql(c) => rows!(c),
+        Raw::Sqlite(c) => rows!(c),
+    }))
 }

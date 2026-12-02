@@ -3,7 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Engine, Error, Result, Target, conn::Conn};
+use crate::{
+    Engine, Error, Result,
+    conn::{Conn, Link},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Table {
@@ -43,8 +46,6 @@ pub struct Routine {
 pub struct Catalog {
     conn: Conn,
     engine: Engine,
-    target: Target,
-    password: String,
 }
 
 type Rows = Vec<Vec<Option<String>>>;
@@ -69,12 +70,10 @@ pub(crate) fn quote(id: &str, engine: Engine) -> String {
 }
 
 impl Catalog {
-    pub async fn connect(target: &Target, password: &str) -> Result<Self> {
+    pub async fn connect(link: &Link) -> Result<Self> {
         Ok(Self {
-            conn: Conn::connect(target, password, true).await?,
-            engine: target.engine(),
-            target: target.clone(),
-            password: password.to_owned(),
+            conn: Conn::connect(link, true).await?,
+            engine: link.target.engine(),
         })
     }
 
@@ -82,8 +81,8 @@ impl Catalog {
         match self.conn.fetch(sql, usize::MAX).await {
             // El servidor pudo cerrar esta conexión por inactividad. Solo hace lecturas, así que
             // abrir otra y repetir es seguro; la conexión del usuario nunca hace esto.
-            Err(Error::Database(sqlx::Error::Io(_))) => {
-                self.conn = Conn::connect(&self.target, &self.password, true).await?;
+            Err(Error::Lost) => {
+                self.conn = Conn::connect(&self.conn.link, true).await?;
                 Ok(self.conn.fetch(sql, usize::MAX).await?.rows)
             }
             other => Ok(other?.rows),

@@ -9,10 +9,11 @@ pub mod policy;
 pub mod profiles;
 pub mod session;
 pub mod sharing;
+pub mod ssh;
 
 use serde::{Deserialize, Serialize};
 
-pub use conn::{Canceller, MAX_ROWS, QueryResult};
+pub use conn::{Canceller, Link, MAX_ROWS, QueryResult};
 pub use policy::Risk;
 pub use session::{Confirmation, Execution, Guard, Session, Transaction, TxState};
 
@@ -24,6 +25,11 @@ pub enum Error {
         "No hubo respuesta en {0} segundos. Revisa el servidor, el puerto y, si hace falta, tu VPN."
     )]
     Timeout(u64),
+    #[error(
+        "Se perdió la conexión. No se sabe si lo último que ejecutaste se aplicó; nada se reintentó. \
+         Desconecta y vuelve a conectar, y revisa tu red o tu VPN."
+    )]
+    Lost,
     #[error("Esta conexión es de solo lectura y la consulta no se reconoce como lectura.")]
     ReadOnly,
     #[error("El nombre de la base no coincide.")]
@@ -122,6 +128,8 @@ pub struct Server {
     pub tls: Tls,
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
+    #[serde(default)]
+    pub ssh: Option<ssh::Ssh>,
 }
 
 pub fn default_timeout() -> u64 {
