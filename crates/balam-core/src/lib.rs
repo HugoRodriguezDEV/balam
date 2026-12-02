@@ -3,6 +3,7 @@
 pub mod catalog;
 mod conn;
 pub mod ddl;
+pub mod explain;
 pub mod export;
 pub mod grid;
 pub mod library;

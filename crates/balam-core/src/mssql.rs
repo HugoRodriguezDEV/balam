@@ -209,6 +209,11 @@ impl Mssql {
         Ok(out)
     }
 
+    /// Un `SET` que debe ir solo en su lote.
+    pub async fn execute_batch(&mut self, sql: &str) -> Result<()> {
+        self.each(sql, &[], |_| Ok(())).await
+    }
+
     /// Filas de una sentencia. Se pregunta al final porque los avisos sueltos del
     /// servidor también cuentan lo que hicieron los triggers.
     pub async fn execute(&mut self, sql: &str, params: &[Option<String>]) -> Result<u64> {

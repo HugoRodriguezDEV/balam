@@ -153,7 +153,7 @@ pub enum SchemaApplied {
     },
 }
 
-fn dialect(e: Engine) -> &'static dyn Dialect {
+pub(crate) fn dialect(e: Engine) -> &'static dyn Dialect {
     match e {
         Engine::Postgres => &PostgreSqlDialect {},
         Engine::Mysql => &MySqlDialect {},

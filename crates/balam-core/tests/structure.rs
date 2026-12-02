@@ -4,6 +4,7 @@
 use balam_core::{
     Confirmation, Error, Execution, Guard, QueryResult, Server, Session, Target, Tls,
     ddl::{Change, SchemaApplied, recreate},
+    explain::{Explained, Node},
     grid::TableRef,
     schema::{Action, ColumnDef, ForeignKey, Index, IndexColumn, TableSchema},
 };
@@ -526,4 +527,91 @@ async fn postgres_concurrent_indexes() {
     assert!(!read(&mut s, "con_a").await[0].indexes[0].invalid);
     clean(&mut s, &["con_a"]).await;
     s.close().await.unwrap();
+}
+
+fn any(n: &Node, f: &dyn Fn(&Node) -> bool) -> bool {
+    f(n) || n.children.iter().any(|c| any(c, f))
+}
+
+#[tokio::test]
+async fn plans() {
+    let (_file, all) = targets();
+    for target in all {
+        let mut s = open(&target).await;
+        let lite = matches!(target, Target::Sqlite { .. });
+        clean(&mut s, &["pla_a"]).await;
+        run(&mut s, "CREATE TABLE pla_a (id INT PRIMARY KEY, b INT)")
+            .await
+            .unwrap();
+        let rows: Vec<_> = (0..500).map(|i| format!("({i}, {})", i % 7)).collect();
+        run(
+            &mut s,
+            &format!("INSERT INTO pla_a VALUES {}", rows.join(", ")),
+        )
+        .await
+        .unwrap();
+        let sql = "SELECT x.id FROM pla_a x JOIN pla_a y ON x.b = y.b WHERE y.id = 3 ORDER BY x.b";
+        let Explained::Done(plan) = s.explain(sql, false, None).await.unwrap() else {
+            panic!("el plan estimado no pregunta")
+        };
+        assert!(any(&plan.root, &|n| n.full_scan), "{plan:#?}");
+        assert!(!plan.text.is_empty() && !plan.actual);
+        // MariaDB 10.5 y SQLite no publican costos.
+        let version = match &target {
+            Target::Mysql(_) => count(&mut s, "SELECT VERSION()").await,
+            _ => String::new(),
+        };
+        if !lite && !version.contains("MariaDB") {
+            assert!(any(&plan.root, &|n| n.costliest), "{plan:#?}");
+        }
+
+        // El estimado de una escritura no escribe.
+        let delete = "DELETE FROM pla_a WHERE id = 1";
+        assert!(matches!(
+            s.explain(delete, false, None).await.unwrap(),
+            Explained::Done(_)
+        ));
+        assert_eq!(count(&mut s, "SELECT COUNT(*) FROM pla_a").await, "500");
+        assert!(
+            s.explain("SELECT * FROM no_hay", false, None)
+                .await
+                .is_err()
+        );
+
+        if lite {
+            assert!(s.explain(sql, true, None).await.is_err());
+        } else {
+            let Explained::Question(Execution::NeedsConfirmation { token, .. }) =
+                s.explain(sql, true, None).await.unwrap()
+            else {
+                panic!("el plan real siempre pregunta")
+            };
+            let c = Confirmation {
+                token,
+                typed: String::new(),
+            };
+            let Explained::Done(plan) = s.explain(sql, true, Some(&c)).await.unwrap() else {
+                panic!()
+            };
+            assert!(any(&plan.root, &|n| n.actual_rows.is_some()), "{plan:#?}");
+            assert!(any(&plan.root, &|n| n.costliest), "{plan:#?}");
+        }
+        // La sesión sigue normal, también tras el error.
+        assert_eq!(count(&mut s, "SELECT COUNT(*) FROM pla_a").await, "500");
+        clean(&mut s, &["pla_a"]).await;
+        s.close().await.unwrap();
+
+        let guard = Guard {
+            read_only: true,
+            critical: false,
+        };
+        let mut reader = Session::connect(&target, "balam", guard).await.unwrap();
+        if !lite {
+            assert!(matches!(
+                reader.explain(delete, true, None).await,
+                Err(Error::ReadOnly)
+            ));
+        }
+        reader.close().await.unwrap();
+    }
 }
