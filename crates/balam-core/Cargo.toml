@@ -1,0 +1,17 @@
+[package]
+name = "balam-core"
+description = "Núcleo de Balam: conexiones, consultas y esquema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+futures-util = "0.3"
+serde.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "sqlite"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio.workspace = true

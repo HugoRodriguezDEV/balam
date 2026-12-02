@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/balam-core", "src-tauri"]
+# `cargo test` funciona sin las librerías de sistema que pide Tauri.
+default-members = ["crates/balam-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/HugoRodriguezDEV/balam"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
