@@ -5,9 +5,10 @@ import CodeMirror from '@uiw/react-codemirror'
 import { useMemo, useRef, useState } from 'react'
 import * as api from './api'
 import { ConnectForm, ENGINES } from './ConnectForm'
+import { Icon, Mark } from './design/Icon'
 import { editorTheme } from './editorTheme'
-import { Mark, PlayIcon, RefreshIcon, TableIcon, UnplugIcon } from './icons'
 import { Results } from './Results'
+import { SettingsButton } from './Settings'
 import { Splitter } from './Splitter'
 
 const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite }
@@ -118,9 +119,10 @@ export function App() {
         <p className="connection" title={target(config)}>
           <strong>{ENGINES[config.engine]}</strong> <span>{target(config)}</span>
         </p>
-        <button onClick={disconnect} disabled={busy}><UnplugIcon />Desconectar</button>
+        <SettingsButton />
+        <button onClick={disconnect} disabled={busy}><Icon name="disconnect" />Desconectar</button>
         <button className="primary" onClick={run} disabled={busy || !code.trim()}>
-          <PlayIcon />Ejecutar <kbd>{RUN_KEY}</kbd>
+          <Icon name="run" />Ejecutar <kbd>{RUN_KEY}</kbd>
         </button>
       </header>
 
@@ -134,7 +136,7 @@ export function App() {
             onChange={(e) => setFilter(e.target.value)}
           />
           <button className="square" onClick={refresh} disabled={busy} aria-label="Actualizar tablas" title="Actualizar tablas">
-            <RefreshIcon />
+            <Icon name="refresh" />
           </button>
         </div>
         <div className="tree">
@@ -145,7 +147,7 @@ export function App() {
                 {items.map((t) => (
                   <li key={t.name}>
                     <button onClick={() => openTable(t)} title={`Escribir SELECT de ${t.name}`}>
-                      <TableIcon /><span>{t.name}</span>
+                      <Icon name="table" /><span>{t.name}</span>
                     </button>
                   </li>
                 ))}

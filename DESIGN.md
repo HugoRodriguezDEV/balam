@@ -1,0 +1,63 @@
+# Design system de Balam
+
+Densa, sobria y clara: es una herramienta que se usa todo el día. Para verlo todo: `npm run dev` y abrir `http://localhost:1420/design.html`.
+
+| Qué | Dónde |
+|---|---|
+| Colores, tipografía, espacio y movimiento | `src/design/tokens.css` |
+| Estilos de los componentes | `src/styles.css` |
+| Iconos | `src/assets/icons/*.svg`, registrados en `src/design/icons.ts` |
+| Marca | `src/assets/brand/*.svg` |
+| Galería (no entra en la app compilada) | `src/design/gallery.tsx` |
+| Comprobación automática | `npm run check:design`, también en CI |
+
+## Color
+- Los valores viven solo en `tokens.css`; el resto del código usa `var(--token)`.
+- Hay tres paletas en Configuración: **Obsidiana** (por omisión, en `tokens.css`), **Jade** y **Medianoche** (en `palettes.css`). El verificador revisa el contraste de las tres.
+- Obsidiana es negro neutro y acción principal casi blanca (`--accent`). El color se reserva para entornos, estados y SQL, para que producción resalte.
+- **Entornos:** verde local, azul pruebas, rojo producción. Siempre con icono y nombre: usa `EnvBadge`.
+- El texto cumple 4.5:1 y los bordes de campos, 3:1.
+- Solo hay modo oscuro.
+
+## Tipografía y espacio
+- **IBM Plex Sans** para la interfaz y **JetBrains Mono** para SQL y datos. Van incluidas en la app; no se descarga nada.
+- Tamaños de 12, 13, 14 y 20 px. Espacio en múltiplos de 4. Radio único de 4 px.
+
+## Movimiento
+- Solo respuesta al presionar y cambios de color. Lo que se hace con el teclado no se anima.
+- Se respeta "reducir movimiento".
+
+## Componentes
+| Componente | Uso |
+|---|---|
+| `Dialog`, `ConfirmDialog` | El foco empieza en "Cancelar" y `Enter` en el campo no confirma |
+| `Tabs` | Flechas, Inicio y Fin |
+| `Menu` | Menú contextual; se monta al abrir |
+| `Toast` | Los errores no desaparecen solos |
+| `EnvBadge`, `Icon`, `Mark` | Entorno, iconos y símbolo |
+
+- Una sola acción principal (`button.primary`) por vista.
+- Un botón de solo icono (`button.square`) lleva `aria-label` y `title`.
+- Cada vista define sus estados: vacío, cargando, error y con datos. El error dice qué pasó y usa `role="alert"`.
+- El texto largo se recorta con puntos suspensivos y queda completo en `title`.
+
+## Iconos
+- Cuadrícula de 24, trazo de 2 y `currentColor`. El nombre describe el concepto (`rollback`), no el dibujo.
+- Se usan con `<Icon name="table" />`. Son decorativos: el significado va en texto.
+- Vienen de [Lucide](https://lucide.dev) 1.86.0 (ISC; algunos derivan de Feather, MIT). La licencia está en `src/assets/icons/LICENSE`.
+- **Sin logos de PostgreSQL, MySQL y demás:** son marcas ajenas. Se usa `database` y el nombre escrito.
+
+Para agregar uno: crea `src/assets/icons/<nombre>.svg`, regístralo en `icons.ts` y corre `npm run check:design`.
+
+## Marca
+| Archivo | Uso |
+|---|---|
+| `mark-mono.svg` | Símbolo; toma el color del texto, y en la app el de `--accent` |
+| `logo-on-dark.svg`, `logo-on-light.svg` | Símbolo con nombre, según el fondo |
+| `app-icon.svg` | Origen de `src-tauri/icons` |
+
+El nombre está convertido a trazos, así que no depende de fuentes instaladas. Para regenerar los iconos de la app:
+
+```bash
+npx tauri icon src/assets/brand/app-icon.svg && rm -rf src-tauri/icons/{ios,android}
+```

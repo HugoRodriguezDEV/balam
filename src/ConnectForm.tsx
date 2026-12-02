@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from 'react'
+import iconLicense from './assets/icons/LICENSE?raw'
+import sansLicense from './assets/licenses/ibm-plex-sans.txt?raw'
+import monoLicense from './assets/licenses/jetbrains-mono.txt?raw'
 import type { Config } from './api'
-import { Mark } from './icons'
+import { Dialog } from './design/Dialog'
+import { Mark } from './design/Icon'
+import { SettingsButton } from './Settings'
 
 type Engine = Config['engine']
 export const ENGINES: Record<Engine, string> = {
@@ -14,6 +19,7 @@ type Props = { busy: boolean; error: string; onConnect: (c: Config) => void }
 
 export function ConnectForm({ busy, error, onConnect }: Props) {
   const [engine, setEngine] = useState<Engine>('postgres')
+  const [licenses, setLicenses] = useState(false)
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -40,7 +46,7 @@ export function ConnectForm({ busy, error, onConnect }: Props) {
           <Mark />
           <h1>Conectar a una base de datos</h1>
         </header>
-        <fieldset className="engines">
+        <fieldset className="choices">
           <legend>Motor</legend>
           {(Object.keys(ENGINES) as Engine[]).map((id) => (
             <label key={id}>
@@ -68,7 +74,13 @@ export function ConnectForm({ busy, error, onConnect }: Props) {
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Conectando…' : 'Conectar'}</button>
         <p className="hint">La contraseña no se guarda. SQL Server llegará en una próxima versión.</p>
+        <button type="button" className="link" onClick={() => setLicenses(true)}>Licencias de iconos y fuentes</button>
       </form>
+      <div className="corner"><SettingsButton /></div>
+      <Dialog open={licenses} title="Licencias" onClose={() => setLicenses(false)}>
+        <pre className="licenses" tabIndex={0}>{`Iconos: Lucide\n\n${iconLicense}\n\nIBM Plex Sans\n\n${sansLicense}\n\nJetBrains Mono\n\n${monoLicense}`}</pre>
+        <footer><button data-initial-focus onClick={() => setLicenses(false)}>Cerrar</button></footer>
+      </Dialog>
     </main>
   )
 }

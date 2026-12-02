@@ -1,0 +1,32 @@
+/* Paletas que se eligen en Configuración. Obsidiana, la de omisión, está en tokens.css.
+   Cada una solo redefine lo que cambia. */
+[data-palette='jade'] {
+  --bg: #070d0c;
+  --panel: #0d1514;
+  --raised: #16211f;
+  --border: #24332f;
+  --control: #5f7a73;
+  --selection: #2dd4b038;
+  --text: #e6f0ed;
+  --muted: #8fa39d;
+  --accent: #2dd4b0;
+  --accent-hover: #5be3c5;
+  --on-accent: #04110e;
+  --env-local: #b5d95b;
+  --syntax-keyword: #2dd4b0;
+}
+[data-palette='medianoche'] {
+  --bg: #080b14;
+  --panel: #0e1320;
+  --raised: #182033;
+  --border: #263049;
+  --control: #62709a;
+  --selection: #8aa5ff38;
+  --text: #e6eaf4;
+  --muted: #94a0bb;
+  --accent: #8aa5ff;
+  --accent-hover: #a9bdff;
+  --on-accent: #080b14;
+  --env-staging: #5fd3e6;
+  --syntax-keyword: #8aa5ff;
+}

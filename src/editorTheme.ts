@@ -22,7 +22,7 @@ export const editorTheme = [
   ),
   syntaxHighlighting(
     HighlightStyle.define([
-      { tag: t.keyword, color: 'var(--accent)' },
+      { tag: t.keyword, color: 'var(--syntax-keyword)' },
       { tag: [t.string, t.special(t.string)], color: 'var(--syntax-string)' },
       { tag: [t.number, t.bool, t.null], color: 'var(--syntax-number)' },
       { tag: t.typeName, color: 'var(--syntax-type)' },

@@ -1,4 +1,4 @@
-<h1><img src="src-tauri/icons/128x128.png" alt="" width="48" valign="middle" /> Balam</h1>
+<h1><img src="src/assets/brand/app-icon.svg" alt="" width="48" valign="middle" /> Balam</h1>
 
 **Un IDE de bases de datos de código abierto, con núcleo en Rust.**
 
@@ -20,12 +20,7 @@
 
 ## Lo que sigue
 
-- [ ] SQL Server
-- [ ] Conexiones guardadas, con contraseñas en el llavero del sistema
-- [ ] Cancelar consultas
-- [ ] Ejecutar solo la selección y varias pestañas
-- [ ] Columnas, índices y llaves en el explorador
-- [ ] Editar celdas y exportar a CSV
+El plan está dividido en seis fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
 
 ## Desarrollo
 
@@ -46,6 +41,10 @@ Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servid
 | `src-tauri` | App de escritorio |
 | `src` | Interfaz en React |
 
+## Diseño
+
+Reglas, colores, iconos y marca: [DESIGN.md](DESIGN.md).
+
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](LICENSE). Los iconos son de [Lucide](src/assets/icons/LICENSE) (ISC) y las fuentes IBM Plex Sans y JetBrains Mono usan la OFL 1.1.
