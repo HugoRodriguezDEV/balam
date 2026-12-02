@@ -90,6 +90,73 @@ pub fn classify(sql: &str, engine: Engine) -> Risk {
 
 /// El analizador no acepta `PRAGMA table_info(tabla)` sin comillas. Solo se admite
 /// exactamente esa forma: un pragma conocido y un identificador simple.
+/// `true` si el texto empieza por `BEGIN`, `COMMIT` y similares.
+pub fn controls_transaction(sql: &str) -> bool {
+    let word = first_word(sql);
+    [
+        "BEGIN",
+        "START",
+        "COMMIT",
+        "ROLLBACK",
+        "END",
+        "ABORT",
+        "SAVEPOINT",
+        "RELEASE",
+    ]
+    .iter()
+    .any(|w| word.eq_ignore_ascii_case(w))
+}
+
+/// Sentencias que confirman la transacción abierta por su cuenta: el DDL de MySQL.
+/// Ante la duda responde que sí; solo provoca una pregunta de más.
+pub fn commits_implicitly(sql: &str, engine: Engine) -> bool {
+    if engine != Engine::Mysql {
+        return false;
+    }
+    let Ok(statements) = Parser::parse_sql(&MySqlDialect {}, sql) else {
+        return true;
+    };
+    statements.iter().any(|s| {
+        !matches!(
+            s,
+            Statement::Query(_)
+                | Statement::Insert { .. }
+                | Statement::Update { .. }
+                | Statement::Delete { .. }
+                | Statement::Set { .. }
+                | Statement::Commit { .. }
+                | Statement::Rollback { .. }
+                | Statement::Savepoint { .. }
+                | Statement::ReleaseSavepoint { .. }
+                | Statement::Explain { .. }
+                | Statement::ExplainTable { .. }
+                | Statement::ShowTables { .. }
+                | Statement::ShowColumns { .. }
+                | Statement::ShowCreate { .. }
+                | Statement::ShowVariables { .. }
+                | Statement::ShowStatus { .. }
+                | Statement::ShowDatabases { .. }
+        )
+    })
+}
+
+/// Primera palabra, saltando espacios y comentarios.
+fn first_word(mut sql: &str) -> &str {
+    loop {
+        sql = sql.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+        if let Some(rest) = sql.strip_prefix("--") {
+            sql = rest.split_once('\n').map_or("", |x| x.1);
+        } else if let Some(rest) = sql.strip_prefix("/*") {
+            sql = rest.split_once("*/").map_or("", |x| x.1);
+        } else {
+            let end = sql
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(sql.len());
+            return &sql[..end];
+        }
+    }
+}
+
 fn is_read_pragma(sql: &str) -> bool {
     let sql = sql.trim().trim_end_matches(';').trim_end().to_lowercase();
     let Some((name, arg)) = sql
