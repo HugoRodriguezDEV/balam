@@ -5,6 +5,7 @@ mod conn;
 pub mod export;
 pub mod grid;
 pub mod library;
+mod mssql;
 pub mod policy;
 pub mod profiles;
 pub mod session;
@@ -32,6 +33,11 @@ pub enum Error {
     Lost,
     #[error("Esta conexión es de solo lectura y la consulta no se reconoce como lectura.")]
     ReadOnly,
+    #[error(
+        "Consulta cancelada. Con SQL Server eso obliga a reconectar: si había una transacción abierta se revirtió, \
+         y se perdieron las tablas temporales y los SET de la sesión."
+    )]
+    CancelledWithReset,
     #[error("El nombre de la base no coincide.")]
     WrongName,
     #[error("{0}")]
@@ -86,6 +92,7 @@ fn describe_tls(detail: &str) -> String {
 pub enum Engine {
     Postgres,
     Mysql,
+    Mssql,
     Sqlite,
 }
 
@@ -115,6 +122,7 @@ pub struct Tls {
 pub enum Target {
     Postgres(Server),
     Mysql(Server),
+    Mssql(Server),
     Sqlite { path: String },
 }
 
@@ -141,13 +149,14 @@ impl Target {
         match self {
             Self::Postgres(_) => Engine::Postgres,
             Self::Mysql(_) => Engine::Mysql,
+            Self::Mssql(_) => Engine::Mssql,
             Self::Sqlite { .. } => Engine::Sqlite,
         }
     }
 
     pub fn server(&self) -> Option<&Server> {
         match self {
-            Self::Postgres(s) | Self::Mysql(s) => Some(s),
+            Self::Postgres(s) | Self::Mysql(s) | Self::Mssql(s) => Some(s),
             Self::Sqlite { .. } => None,
         }
     }
@@ -155,7 +164,7 @@ impl Target {
     /// Lo que hay que escribir para confirmar una acción destructiva.
     pub fn database_name(&self) -> String {
         match self {
-            Self::Postgres(s) | Self::Mysql(s) => s.database.clone(),
+            Self::Postgres(s) | Self::Mysql(s) | Self::Mssql(s) => s.database.clone(),
             Self::Sqlite { path } => std::path::Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),

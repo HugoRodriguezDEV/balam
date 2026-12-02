@@ -11,9 +11,10 @@
 
 ## Qué hace hoy
 
-- Conecta a **PostgreSQL**, **MySQL / MariaDB** y **SQLite**, con TLS verificable, CA propia y certificado de cliente.
+- Conecta a **PostgreSQL**, **MySQL / MariaDB**, **SQL Server** y **SQLite**, con TLS verificable, CA propia y certificado de cliente.
+- Entra por **túneles SSH** con agente, llave o contraseña, y pide el código si el servidor usa segundo factor. Si la red o la VPN se cae sin avisar, lo detecta en menos de un minuto y no reintenta nada.
 - Guarda conexiones por entorno: local, pruebas y producción. Producción lleva un borde rojo en toda la ventana.
-- **Solo lectura** en dos capas: Balam analiza el SQL y el servidor abre la sesión en solo lectura. Activado por omisión en producción.
+- **Solo lectura** en dos capas: Balam analiza el SQL y el servidor abre la sesión en solo lectura. SQL Server no permite la segunda: usa ahí un usuario con solo `db_datareader`. Activado por omisión en producción.
 - **Confirma** antes de `DROP`, `TRUNCATE` y `UPDATE` o `DELETE` sin `WHERE`; en producción, antes de cualquier escritura.
 - Comparte conexiones con tu equipo en un archivo sin usuarios ni contraseñas.
 - **Explora** bases, tablas, vistas, columnas, funciones, procedimientos y triggers.
@@ -29,8 +30,9 @@ Balam no tiene servidor, cuentas ni telemetría. Solo se conecta a las bases que
 | Qué | Dónde |
 |---|---|
 | Perfiles (servidor, usuario, opciones; nunca contraseñas) | Linux: `~/.config/io.github.hugorodriguezdev.balam/profiles.json`<br>macOS: `~/Library/Application Support/io.github.hugorodriguezdev.balam/`<br>Windows: `%APPDATA%\io.github.hugorodriguezdev.balam\` |
-| Contraseñas | Llavero del sistema, servicio `balam`. Sin llavero, Balam las pide cada vez |
+| Contraseñas, también las de SSH | Llavero del sistema, servicio `balam`. Sin llavero, Balam las pide cada vez |
 | Historial (90 días por omisión) y favoritos | `library.db`, en la misma carpeta. Incluye el SQL tal como lo escribes; se puede borrar, limitar o desactivar por perfil |
+| Huellas de servidores SSH que aceptas | `~/.ssh/known_hosts`, el mismo de `ssh` |
 | Paleta elegida | Almacenamiento local de la ventana |
 
 Balam no escribe logs ni resultados en disco, salvo lo que exportas. Las sentencias que fijan contraseñas no entran al historial. Para borrar todo, elimina cada perfil desde Balam (eso quita también su contraseña) y después borra la carpeta. Los archivos de equipo incluyen nombres de servidores: guárdalos en un lugar privado.
@@ -50,7 +52,7 @@ npm run tauri build   # genera los instaladores
 cargo test            # prueba el núcleo; no necesita los requisitos de Tauri
 ```
 
-Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servidores, define `BALAM_TEST_PG_PORT` y `BALAM_TEST_MYSQL_PORT` con usuario, contraseña y base `balam`. Las pruebas crean y borran sus propias tablas. Para TLS, usa `scripts/tls-servers.sh start <carpeta>` y define `BALAM_TEST_TLS_DIR` con esa carpeta.
+Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servidores, define `BALAM_TEST_PG_PORT` y `BALAM_TEST_MYSQL_PORT` con usuario, contraseña y base `balam`. Las pruebas crean y borran sus propias tablas. Para TLS, usa `scripts/tls-servers.sh start <carpeta>` y define `BALAM_TEST_TLS_DIR` con esa carpeta. `scripts/ssh-server.sh`, `scripts/sqlserver.sh` y `scripts/vpn-test.sh` preparan lo necesario para SSH, SQL Server y VPN; cada uno explica su uso. Las variables están en el [flujo de CI](.github/workflows/ci.yml).
 
 | Carpeta | Contenido |
 |---|---|

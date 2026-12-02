@@ -116,9 +116,9 @@ impl Session {
         if self.manual
             && self.state == TxState::None
             && risk != Risk::Read
-            && !policy::controls_transaction(sql)
+            && !policy::controls_transaction(sql, engine)
         {
-            self.conn.run("BEGIN").await?;
+            self.conn.run(begin(engine)).await?;
         }
         let canceller = self.canceller();
         let running = canceller.start();
@@ -239,6 +239,14 @@ impl Session {
                     Err(e) => return Err(e),
                 }
             }
+            Engine::Mssql => {
+                let r = self.conn.run("SELECT XACT_STATE()").await?;
+                match r.rows[0][0].as_deref() {
+                    Some("1") => TxState::Open,
+                    Some("-1") => TxState::Failed,
+                    _ => TxState::None,
+                }
+            }
             // BEGIN diferido no toma bloqueos, y falla si ya hay una transacción.
             Engine::Sqlite => match self.conn.run("BEGIN").await {
                 Ok(_) => {
@@ -311,6 +319,11 @@ impl Session {
                     .await?;
                 Some(r.rows.first().and_then(|r| r[0].as_deref()) == Some("t"))
             }
+            // Balam siempre cifra salvo que se pida lo contrario; leerlo exige permisos de más.
+            Engine::Mssql => self
+                .target()
+                .server()
+                .map(|s| s.tls.mode != crate::TlsMode::Disabled),
             Engine::Mysql => {
                 let r = self
                     .conn
@@ -334,5 +347,12 @@ impl Session {
     #[doc(hidden)]
     pub async fn execute_without_policy(&mut self, sql: &str) -> Result<QueryResult> {
         self.conn.run(sql).await
+    }
+}
+
+pub(crate) fn begin(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Mssql => "BEGIN TRANSACTION",
+        _ => "BEGIN",
     }
 }

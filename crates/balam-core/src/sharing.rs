@@ -143,6 +143,7 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
     let target = match shared.engine {
         Engine::Postgres => Target::Postgres(server),
         Engine::Mysql => Target::Mysql(server),
+        Engine::Mssql => Target::Mssql(server),
         Engine::Sqlite => {
             return Err(Error::Other(
                 "Un perfil de equipo no puede abrir archivos locales.".into(),

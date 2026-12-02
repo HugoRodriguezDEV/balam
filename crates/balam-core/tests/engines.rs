@@ -80,17 +80,22 @@ async fn exercise(config: Target, binary: &str) {
     );
 
     // La transacción sobrevive entre ejecuciones.
-    run(&mut s, "BEGIN").await.unwrap();
+    let mssql = matches!(config, Target::Mssql(_));
+    let begin = if mssql { "BEGIN TRANSACTION" } else { "BEGIN" };
+    run(&mut s, begin).await.unwrap();
     run(&mut s, "DELETE FROM jaguares").await.unwrap();
     run(&mut s, "ROLLBACK").await.unwrap();
     let r = run(&mut s, "SELECT COUNT(*) FROM jaguares").await.unwrap();
     assert_eq!(r.rows[0][0], text("2"));
 
     // El tope de filas no corta las sentencias siguientes.
-    let many = format!(
+    let mut many = format!(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= {}) SELECT i FROM n",
         MAX_ROWS - 1
     );
+    if mssql {
+        many = many.replace("RECURSIVE ", "") + " OPTION (MAXRECURSION 0)";
+    }
     let r = run(&mut s, &many).await.unwrap();
     assert_eq!((r.rows.len(), r.truncated), (MAX_ROWS, false));
     // 2 filas combinadas 12 veces = 4096 filas.
@@ -230,10 +235,13 @@ async fn protections(target: Target) {
         s.execute(insert, None).await,
         Err(Error::ReadOnly)
     ));
-    assert!(
-        s.execute_without_policy(insert).await.is_err(),
-        "falló la segunda capa"
-    );
+    // SQL Server no tiene un modo de solo lectura por sesión: ahí solo existe la primera capa.
+    if !matches!(target, Target::Mssql(_)) {
+        assert!(
+            s.execute_without_policy(insert).await.is_err(),
+            "falló la segunda capa"
+        );
+    }
     run(&mut s, "SELECT * FROM guardias").await.unwrap();
 
     assert!(matches!(
@@ -298,6 +306,14 @@ async fn mysql_protections() {
     }
 }
 
+#[tokio::test]
+async fn sql_server() {
+    if let Some(c) = server("BALAM_TEST_MSSQL_PORT") {
+        exercise(Target::Mssql(c.clone()), "SELECT 0xff00").await;
+        protections(Target::Mssql(c)).await;
+    }
+}
+
 /// Un servidor que acepta la conexión y nunca contesta, como con una VPN caída.
 #[tokio::test]
 async fn silent_server_times_out() {
@@ -311,7 +327,11 @@ async fn silent_server_times_out() {
         timeout_secs: 1,
         ssh: None,
     };
-    for target in [Target::Postgres(s.clone()), Target::Mysql(s)] {
+    for target in [
+        Target::Postgres(s.clone()),
+        Target::Mysql(s.clone()),
+        Target::Mssql(s),
+    ] {
         let Err(e) = Session::connect(&target, "", OPEN).await else {
             panic!()
         };
@@ -372,6 +392,26 @@ async fn tls() {
         }
     }
 
+    // SQL Server tiene un solo certificado, a nombre de `localhost`.
+    if let Some(mut s) = server("BALAM_TEST_MSSQL_PORT") {
+        for (host, mode, ca, ok) in [
+            ("localhost", TlsMode::VerifyFull, "ca", true),
+            ("localhost", TlsMode::Required, "other", true),
+            ("localhost", TlsMode::VerifyFull, "other", false),
+            ("127.0.0.1", TlsMode::VerifyFull, "ca", false),
+            ("localhost", TlsMode::VerifyCa, "ca", false),
+        ] {
+            s.host = host.into();
+            s.tls.mode = mode;
+            s.tls.ca = Some(format!("{dir}/{ca}.crt"));
+            let result = Session::connect(&Target::Mssql(s.clone()), "balam", OPEN).await;
+            if let Err(e) = &result {
+                println!("SQL Server {host} {mode:?} {ca}: {e}");
+            }
+            assert_eq!(result.is_ok(), ok, "{host} {mode:?} {ca}");
+        }
+    }
+
     // El usuario `cert` exige un certificado de cliente.
     let Target::Mysql(mut s) = make(false, 53340, TlsMode::VerifyFull, "ca") else {
         unreachable!()
@@ -390,4 +430,33 @@ async fn tls() {
     Session::connect(&Target::Mysql(s), "balam", OPEN)
         .await
         .unwrap();
+}
+
+/// Un SQL Browser simulado: en Linux no existe. El servidor comprueba después el nombre.
+#[tokio::test]
+async fn named_instance() {
+    let Some(mut s) = server("BALAM_TEST_MSSQL_PORT") else {
+        return;
+    };
+    let browser = tokio::net::UdpSocket::bind("127.0.0.1:1434").await.unwrap();
+    let port = s.port;
+    tokio::spawn(async move {
+        let mut ask = [0; 64];
+        let (n, from) = browser.recv_from(&mut ask).await.unwrap();
+        assert_eq!(&ask[1..n], b"MSSQLSERVER");
+        let text = format!(
+            "ServerName;PRUEBA;InstanceName;MSSQLSERVER;IsClustered;No;Version;16.0.1000.6;tcp;{port};;"
+        );
+        let mut reply = vec![5];
+        reply.extend((text.len() as u16).to_le_bytes());
+        reply.extend(text.as_bytes());
+        browser.send_to(&reply, from).await.unwrap();
+    });
+    s.host = "127.0.0.1\\MSSQLSERVER".into();
+    s.port = 1;
+    let mut s = Session::connect(&Target::Mssql(s), "balam", OPEN)
+        .await
+        .unwrap();
+    let r = run(&mut s, "SELECT 1").await.unwrap();
+    assert_eq!(r.rows[0][0].as_deref(), Some("1"));
 }

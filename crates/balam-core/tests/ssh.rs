@@ -308,6 +308,23 @@ async fn silent_drop_is_reported() {
             lost(session.unwrap(), sql, plug).await;
         }
     };
+    let mssql = async {
+        let Ok(db) = std::env::var("BALAM_TEST_MSSQL_PORT") else {
+            return;
+        };
+        let (port, plug) = cable(db.parse().unwrap()).await;
+        let target = Target::Mssql(Server {
+            host: "127.0.0.1".into(),
+            port,
+            user: "balam".into(),
+            database: "balam".into(),
+            tls: Tls::default(),
+            timeout_secs: 10,
+            ssh: None,
+        });
+        let session = Session::connect(&target, "balam", Guard::default()).await;
+        lost(session.unwrap(), "WAITFOR DELAY '00:05:00'", plug).await;
+    };
     let tunneled = async {
         let temp = tempfile::tempdir().unwrap();
         let (port, plug) = cable(52222).await;
@@ -332,7 +349,7 @@ async fn silent_drop_is_reported() {
         let session = Session::open(&link, Guard::default()).await.unwrap();
         lost(session, "SELECT pg_sleep(300)", plug).await;
     };
-    tokio::join!(direct, tunneled);
+    tokio::join!(direct, tunneled, mssql);
 }
 
 async fn lost(mut session: Session, sql: &str, plug: tokio::sync::watch::Sender<bool>) {
@@ -350,6 +367,42 @@ async fn lost(mut session: Session, sql: &str, plug: tokio::sync::watch::Sender<
     let again = session.execute("SELECT 1", None).await;
     assert!(matches!(again, Err(Error::Lost)));
     session.close().await.unwrap();
+}
+
+/// SQL Server por el túnel: el certificado es de `localhost` y el puerto local, otro.
+#[tokio::test]
+async fn sql_server_through_tunnel() {
+    let (Some(dir), Ok(tls), Ok(port)) = (
+        dir(),
+        std::env::var("BALAM_TEST_TLS_DIR"),
+        std::env::var("BALAM_TEST_MSSQL_PORT"),
+    ) else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let known = temp.path().join("known_hosts");
+    let llave = ssh("llave", key(&dir, "plain"));
+    let port = port.parse().unwrap();
+    for (host, ok) in [("localhost", true), ("127.0.0.1", false)] {
+        let (p, _) = person(&[]);
+        let tunnel = open(&llave, None, &p, &known, (host, port)).await.unwrap();
+        let target = Target::Mssql(Server {
+            host: host.into(),
+            port,
+            user: "balam".into(),
+            database: "balam".into(),
+            tls: Tls {
+                mode: TlsMode::VerifyFull,
+                ca: Some(format!("{tls}/ca.crt")),
+                ..Tls::default()
+            },
+            timeout_secs: 10,
+            ssh: Some(llave.clone()),
+        });
+        let link = Link::with_tunnel(&target, "balam", Some(Arc::new(tunnel)));
+        let session = Session::open(&link, Guard::default()).await;
+        assert_eq!(session.is_ok(), ok);
+    }
 }
 
 /// Una consulta larga con la red sana no se interrumpe.

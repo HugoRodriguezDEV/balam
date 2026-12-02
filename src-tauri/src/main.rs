@@ -375,6 +375,7 @@ async fn execute(
             .await;
     }
     match result {
+        Err(e @ (balam_core::Error::CancelledWithReset | balam_core::Error::Lost)) => Err(text(e)),
         Err(_) if cancelled => Err("Consulta cancelada.".into()),
         other => other.map_err(text),
     }

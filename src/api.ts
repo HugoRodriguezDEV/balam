@@ -12,7 +12,7 @@ export type Prompt =
   | { kind: 'questions'; title: string; instructions: string; questions: { text: string; echo: boolean }[] }
 export type Asked = { id: number; prompt: Prompt }
 export type Target =
-  | ({ engine: 'postgres' | 'mysql' } & Server)
+  | ({ engine: 'postgres' | 'mysql' | 'mssql' } & Server)
   | { engine: 'sqlite'; path: string }
 export type Engine = Target['engine']
 export type SharedProfile = {
@@ -136,7 +136,7 @@ export const getTeam = () => invoke<Team>('team')
 export const setTeamFile = (path: string | null) => invoke<void>('set_team_file', { path })
 export const applyChange = (shared: SharedProfile) => invoke<void>('apply_change', { shared })
 
-export const ENGINES: Record<Engine, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', sqlite: 'SQLite' }
+export const ENGINES: Record<Engine, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', mssql: 'SQL Server', sqlite: 'SQLite' }
 export const TLS_MODES: Record<TlsMode, string> = {
   disabled: 'Desactivado',
   preferred: 'Preferido: cifra si el servidor puede',

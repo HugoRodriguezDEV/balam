@@ -10,6 +10,7 @@ use crate::{
     Error, Result, Risk, Session,
     conn::{Conn, QueryResult, Raw, cell, watched},
     grid::PageRequest,
+    mssql::Item,
     policy,
 };
 
@@ -287,5 +288,37 @@ async fn write_query(conn: &mut Conn, sql: &str, format: Format, path: &Path) ->
         Raw::Postgres(c) => write!(c),
         Raw::Mysql(c) => write!(c),
         Raw::Sqlite(c) => write!(c),
+        Raw::Mssql(c) => {
+            let (output, mut file) = Output::create(path)?;
+            let mut writer: Option<Writer> = None;
+            let mut sink: Option<&mut (dyn Write + Send)> = Some(&mut file);
+            let mut types = Vec::new();
+            if policy::batches(sql).len() > 1 {
+                return Err(Error::Other("Exporta una consulta a la vez.".into()));
+            }
+            c.each(sql, &[], |item| {
+                match (item, &mut writer) {
+                    (Item::Columns { names, kinds }, None) => {
+                        types = kinds;
+                        writer = Some(Writer::new(sink.take().unwrap(), format, &names)?);
+                    }
+                    (Item::Columns { .. }, Some(_)) => {
+                        return Err(Error::Other("Exporta una consulta a la vez.".into()));
+                    }
+                    (Item::Row(row), Some(w)) => w.row(&row, &types)?,
+                    (Item::Row(_), None) => unreachable!(),
+                }
+                Ok(())
+            })
+            .await?;
+            let rows = match (writer, sink) {
+                (Some(w), _) => w.finish()?,
+                (None, Some(out)) => Writer::new(out, format, &[])?.finish()?,
+                (None, None) => unreachable!(),
+            };
+            drop(file);
+            output.commit(path)?;
+            Ok(rows)
+        }
     })
 }

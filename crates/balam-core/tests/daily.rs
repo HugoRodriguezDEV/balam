@@ -48,7 +48,33 @@ fn servers() -> Vec<Target> {
     };
     let pg = server("BALAM_TEST_PG_PORT").map(Target::Postgres);
     let my = server("BALAM_TEST_MYSQL_PORT").map(Target::Mysql);
-    pg.into_iter().chain(my).collect()
+    let ms = server("BALAM_TEST_MSSQL_PORT").map(Target::Mssql);
+    pg.into_iter().chain(my).chain(ms).collect()
+}
+
+fn begin(t: &Target) -> &'static str {
+    match t {
+        Target::Mssql(_) => "BEGIN TRANSACTION",
+        _ => "BEGIN",
+    }
+}
+
+/// El esquema donde quedan las tablas de prueba.
+fn schema(t: &Target) -> &'static str {
+    match t {
+        Target::Postgres(_) => "public",
+        Target::Mysql(_) => "balam",
+        Target::Mssql(_) => "dbo",
+        Target::Sqlite { .. } => "main",
+    }
+}
+
+/// T-SQL no tiene `RECURSIVE` y limita la recursión si no se le dice otra cosa.
+fn recursive(sql: &str, t: &Target) -> String {
+    match t {
+        Target::Mssql(_) => sql.replace("RECURSIVE ", "") + " OPTION (MAXRECURSION 0)",
+        _ => sql.into(),
+    }
 }
 
 /// Todos los motores disponibles. El archivo temporal vive mientras dure la prueba.
@@ -72,7 +98,12 @@ async fn transactions() {
         assert_eq!(s.transaction().state, TxState::None);
 
         // A mano, con comentarios y en minúsculas.
-        run(&mut s, "/* x */ begin").await.unwrap();
+        run(
+            &mut s,
+            &format!("/* x */ {}", begin(&target).to_lowercase()),
+        )
+        .await
+        .unwrap();
         assert_eq!(s.transaction().state, TxState::Open, "{target:?}");
         run(&mut s, "INSERT INTO cuentas VALUES (1)").await.unwrap();
         assert!(s.set_manual(true).is_err());
@@ -119,6 +150,9 @@ async fn cancel() {
         let slow = match target {
             Target::Postgres(_) => "SELECT pg_sleep(20)",
             Target::Mysql(_) => "SELECT SLEEP(20) FROM (SELECT 1 UNION SELECT 2) t",
+            Target::Mssql(_) => {
+                "SELECT COUNT_BIG(*) FROM sys.all_columns a, sys.all_columns b, sys.all_columns c, sys.all_columns d"
+            }
             Target::Sqlite { .. } => {
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
             }
@@ -165,6 +199,11 @@ async fn catalog() {
                 "CREATE FUNCTION pez(a INT) RETURNS INT DETERMINISTIC RETURN a",
                 "CREATE TRIGGER pez_alta BEFORE INSERT ON peces FOR EACH ROW SET NEW.nota = 'x'",
             ],
+            Target::Mssql(_) => &[
+                "CREATE OR ALTER FUNCTION pez(@a int) RETURNS int AS BEGIN RETURN @a END",
+                "CREATE OR ALTER TRIGGER pez_alta ON peces AFTER INSERT AS SELECT 1",
+                "CREATE OR ALTER PROCEDURE nadar AS SELECT 1",
+            ],
             Target::Sqlite { .. } => {
                 &["CREATE TRIGGER pez_alta AFTER INSERT ON peces BEGIN SELECT 1; END"]
             }
@@ -209,10 +248,10 @@ async fn catalog() {
         if !matches!(target, Target::Sqlite { .. }) {
             let all = c.databases().await.unwrap();
             assert!(all.iter().any(|d| d == "balam"));
-            let other = if matches!(target, Target::Postgres(_)) {
-                "postgres"
-            } else {
-                "information_schema"
+            let other = match target {
+                Target::Postgres(_) => "postgres",
+                Target::Mssql(_) => "master",
+                _ => "information_schema",
             };
             s.use_database(other).await.unwrap();
             assert_eq!(s.target().database_name(), other);
@@ -255,6 +294,7 @@ async fn grid() {
         let mut s = Session::connect(&target, "balam", OPEN).await.unwrap();
         let blob = match target {
             Target::Postgres(_) => "bytea",
+            Target::Mssql(_) => "varbinary(9)",
             _ => "BLOB",
         };
         for sql in [
@@ -270,6 +310,7 @@ async fn grid() {
         }
         let hex = match target {
             Target::Postgres(_) => "'\\x00ff'",
+            Target::Mssql(_) => "0x00ff",
             _ => "x'00ff'",
         };
         run(
@@ -278,11 +319,7 @@ async fn grid() {
         )
         .await
         .unwrap();
-        let schema = match target {
-            Target::Postgres(_) => "public",
-            Target::Mysql(_) => "balam",
-            Target::Sqlite { .. } => "main",
-        };
+        let schema = schema(&target);
         let table = |name: &str| TableRef {
             schema: schema.into(),
             name: name.into(),
@@ -429,7 +466,7 @@ async fn grid() {
         );
 
         // Dentro de una transacción abierta no confirma, y un error no la arruina.
-        run(&mut s, "BEGIN").await.unwrap();
+        run(&mut s, begin(&target)).await.unwrap();
         let add = |id: &str| {
             [Edit::Insert {
                 values: values(&[("id", text(id))]),
@@ -518,7 +555,9 @@ async fn export() {
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)"
         );
         assert_eq!(
-            s.export_query(&many, csv(false), &path).await.unwrap(),
+            s.export_query(&recursive(&many, &target), csv(false), &path)
+                .await
+                .unwrap(),
             160_000
         );
 
@@ -529,11 +568,7 @@ async fn export() {
         ] {
             run(&mut s, sql).await.unwrap();
         }
-        let schema = match target {
-            Target::Postgres(_) => "public",
-            Target::Mysql(_) => "balam",
-            Target::Sqlite { .. } => "main",
-        };
+        let schema = schema(&target);
         let q = PageRequest {
             table: TableRef {
                 schema: schema.into(),
@@ -639,4 +674,182 @@ async fn library() {
     l.forget_profile("p1").await.unwrap();
     assert!(l.favorites("p2").await.unwrap().is_empty());
     assert!(l.history(None, "").await.unwrap().is_empty());
+}
+
+/// Lo propio de SQL Server: lotes, triggers, nombres raros y tipos sin equivalente.
+#[tokio::test(flavor = "multi_thread")]
+async fn sql_server() {
+    let Some(target) = servers()
+        .into_iter()
+        .find(|t| matches!(t, Target::Mssql(_)))
+    else {
+        return;
+    };
+    let mut s = Session::connect(&target, "balam", OPEN).await.unwrap();
+    let r = run(
+        &mut s,
+        "CREATE TABLE #t (a int)\nGO\nINSERT #t VALUES (1)\nGO 3\nSELECT COUNT(*) FROM #t\nGO",
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.rows[0][0].as_deref(), Some("3"));
+    assert!(
+        run(
+            &mut s,
+            "SELECT 1\nGO\nSELECT * FROM no_existe\nGO\nCREATE TABLE no_creada (a int)"
+        )
+        .await
+        .is_err()
+    );
+    assert!(run(&mut s, "SELECT * FROM no_creada").await.is_err());
+
+    run(&mut s, "DROP TABLE IF EXISTS [ra]]ro @P1]")
+        .await
+        .unwrap();
+    run(
+        &mut s,
+        "CREATE TABLE [ra]]ro @P1] (id int IDENTITY PRIMARY KEY, dinero money, dec decimal(38,10), f float, r real, \
+         d datetime, d2 datetime2(7), sd smalldatetime, o datetimeoffset(3), h time(2), g uniqueidentifier, b bit, \
+         x xml, v sql_variant, geo geography, hid hierarchyid, txt text, n nvarchar(20), c char(5), ver rowversion, doble AS (id * 2))",
+    )
+    .await
+    .unwrap();
+    run(
+        &mut s,
+        "CREATE TRIGGER avisa ON [ra]]ro @P1] AFTER INSERT, UPDATE AS UPDATE t SET b = 1 FROM [ra]]ro @P1] t JOIN (VALUES (1), (2), (3)) z(q) ON 1 = 1",
+    )
+    .await
+    .unwrap();
+    run(
+        &mut s,
+        "INSERT INTO [ra]]ro @P1] (dinero, dec, f, r, d, d2, sd, o, h, g, b, x, v, geo, hid, txt, n, c) VALUES \
+         (922337203685477.5807, -1234567890123456789012345678.0123456789, 0.1, 0.1, '2024-02-29T23:59:59.997', '0001-01-01T00:00:00.1234567', \
+         '2024-02-29T10:30:00', '2024-01-01T01:30:00.125+05:30', '10:11:12.13', '6F9619FF-8B86-D011-B42D-00C04FC964FF', 1, '<a/>', 5, \
+         geography::Point(1, 2, 4326), '/1/', 'ñ', N'日本 ', 'ab'), \
+         (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
+    )
+    .await
+    .unwrap();
+    // La consulta libre y la cuadrícula muestran lo mismo.
+    let cols = "id, dinero, dec, f, d, d2, sd, o, h, g, b, x, v, n";
+    let r = run(
+        &mut s,
+        &format!("SELECT {cols} FROM [ra]]ro @P1] WHERE id = 1"),
+    )
+    .await
+    .unwrap();
+    let seen: Vec<_> = r.rows[0].iter().map(|v| v.as_deref().unwrap()).collect();
+    let expected = [
+        "1",
+        "≈922337203685477.6250",
+        "-1234567890123456789012345678.0123456789",
+        "0.1",
+        "2024-02-29 23:59:59.997",
+        "0001-01-01 00:00:00.1234567",
+        "2024-02-29 10:30:00",
+        "2024-01-01 01:30:00.125 +05:30",
+        "10:11:12.13",
+        "6F9619FF-8B86-D011-B42D-00C04FC964FF",
+        "1",
+        "<a/>",
+        "5",
+        "日本 ",
+    ];
+    assert_eq!(seen, expected);
+
+    let t = TableRef {
+        schema: "dbo".into(),
+        name: "ra]ro @P1".into(),
+    };
+    let q = PageRequest {
+        table: t.clone(),
+        filters: vec![],
+        sort: vec![Sort {
+            column: "id".into(),
+            desc: false,
+        }],
+        limit: 5,
+        offset: 0,
+    };
+    let p = s.page(&q).await.unwrap();
+    assert!(p.read_only_reason.is_none());
+    assert_eq!((&p.rows[0][3], &p.rows[0][4]), (&text("0.1"), &text("0.1")));
+    let old: std::collections::BTreeMap<_, _> = p
+        .columns
+        .iter()
+        .map(|c| c.name.clone())
+        .zip(p.rows[0].clone())
+        .collect();
+    // Cada valor editable vuelve a entrar igual que salió, aunque haya un trigger de por medio.
+    let same: std::collections::BTreeMap<_, _> = p
+        .columns
+        .iter()
+        .filter(|c| c.editable)
+        .map(|c| (c.name.clone(), old[&c.name].clone()))
+        .collect();
+    let edit = [Edit::Update {
+        old: old.clone(),
+        new: same,
+    }];
+    let (done, sql) = apply(&mut s, &t, &edit).await.unwrap();
+    assert!(matches!(done, Applied::Done), "{done:?}\n{sql}");
+    assert!(
+        sql.contains("[ra]]ro @P1]") && sql.contains("N'日本 '"),
+        "{sql}"
+    );
+    let again = s.page(&q).await.unwrap();
+    for (c, (a, b)) in p.columns.iter().zip(p.rows[0].iter().zip(&again.rows[0])) {
+        assert!(a == b || c.name == "ver", "{}: {a:?} {b:?}", c.name);
+    }
+    // `rowversion` cambió: la fila vieja ya no sirve.
+    let (stale, _) = apply(&mut s, &t, &[Edit::Delete { old }]).await.unwrap();
+    assert!(matches!(
+        stale,
+        Applied::Conflict {
+            index: 0,
+            current: Some(_)
+        }
+    ));
+
+    // Un comodín de LIKE no se interpreta.
+    let wild = PageRequest {
+        filters: vec![Filter {
+            column: "n".into(),
+            op: Op::Contains,
+            value: "[a-z]".into(),
+        }],
+        ..q
+    };
+    assert!(s.page(&wild).await.unwrap().rows.is_empty());
+    run(&mut s, "DROP TABLE [ra]]ro @P1]").await.unwrap();
+
+    let r = run(&mut s, "SELECT CAST(-1234567.8901 AS money)")
+        .await
+        .unwrap();
+    assert_eq!(r.rows[0][0].as_deref(), Some("-1234567.8901"));
+
+    // Cancelar reconecta y avisa; las respuestas siguientes son las suyas, no las anteriores.
+    run(&mut s, "DROP TABLE IF EXISTS tomada").await.unwrap();
+    run(&mut s, "CREATE TABLE tomada (a int)").await.unwrap();
+    run(&mut s, "BEGIN TRANSACTION").await.unwrap();
+    run(&mut s, "INSERT INTO tomada VALUES (1)").await.unwrap();
+    let canceller = s.canceller();
+    let big = "SELECT a.name, b.name FROM sys.all_columns a, sys.all_columns b";
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        canceller.cancel().await.unwrap()
+    });
+    let result = s.execute(big, None).await;
+    assert!(matches!(result, Err(Error::CancelledWithReset)));
+    assert_eq!(s.transaction().state, TxState::None);
+    // El servidor ya revirtió: la tabla está vacía y sin bloqueos.
+    let r = run(&mut s, "SET LOCK_TIMEOUT 3000; SELECT COUNT(*) FROM tomada")
+        .await
+        .unwrap();
+    assert_eq!(r.rows[0][0].as_deref(), Some("0"));
+    run(&mut s, "DROP TABLE tomada").await.unwrap();
+    for n in ["1", "2", "3"] {
+        let r = run(&mut s, &format!("SELECT {n}")).await.unwrap();
+        assert_eq!(r.rows[0][0].as_deref(), Some(n));
+    }
 }

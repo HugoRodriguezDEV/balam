@@ -1,7 +1,7 @@
 import { format } from 'sql-formatter'
 import type { Engine } from './api'
 
-const LANGUAGES = { postgres: 'postgresql', mysql: 'mysql', sqlite: 'sqlite' } as const
+const LANGUAGES = { postgres: 'postgresql', mysql: 'mysql', mssql: 'transactsql', sqlite: 'sqlite' } as const
 
 /** Cadenas, identificadores entre comillas y comentarios: lo que nunca debe cambiar. */
 const fixed = (sql: string) =>

@@ -20,6 +20,7 @@ use sqlx::{
 
 use crate::{
     Error, Result, Server, Target, TlsMode,
+    mssql::{self, Mssql},
     ssh::{Prompter, Tunnel},
 };
 
@@ -75,7 +76,7 @@ impl Link {
 
     pub(crate) fn with_database(&self, database: &str) -> Self {
         let mut link = self.clone();
-        if let Target::Postgres(s) | Target::Mysql(s) = &mut link.target {
+        if let Target::Postgres(s) | Target::Mysql(s) | Target::Mssql(s) = &mut link.target {
             s.database = database.to_owned();
         }
         link
@@ -86,7 +87,7 @@ impl Link {
     pub(crate) async fn watch<T>(&self, f: impl Future<Output = Result<T>>) -> Result<T> {
         tokio::select! {
             r = f => r,
-            _ = self.gone() => Err(Error::Lost),
+            _ = Box::pin(self.gone()) => Err(Error::Lost),
         }
     }
 
@@ -103,13 +104,15 @@ impl Link {
             tokio::time::sleep(Duration::from_secs(pause)).await;
             // Una conexión completa: las que se abren a medias ensucian el registro del
             // servidor, y MySQL acaba bloqueando al equipo que las hace.
-            if let Ok(Ok(conn)) = tokio::time::timeout(wait, Raw::open(self, true)).await {
+            if let Ok(Ok(conn)) = tokio::time::timeout(wait, Box::pin(Raw::open(self, true))).await
+            {
                 let _ = tokio::time::timeout(wait, conn.close()).await;
                 failures = 0;
                 continue;
             }
             // Puede estar saturado o sin cupo; solo cuenta como caído si la red no responde.
-            let tcp = tokio::net::TcpStream::connect((server.host.as_str(), server.port));
+            let tcp =
+                tokio::net::TcpStream::connect((mssql::instance(&server.host).0, server.port));
             match tokio::time::timeout(wait, tcp).await {
                 Ok(Ok(_)) => failures = 0,
                 _ => failures += 1,
@@ -133,7 +136,8 @@ macro_rules! watched {
             return Err(crate::Error::Lost);
         }
         let $raw = &mut conn.raw;
-        let result = conn.link.watch(async { $body }).await;
+        // En el montón: sumados, estos futuros no caben en la pila de un hilo.
+        let result = conn.link.watch(Box::pin(async { $body })).await;
         conn.settle(result)
     }};
 }
@@ -142,6 +146,7 @@ pub(crate) use watched;
 pub(crate) enum Raw {
     Postgres(sqlx::PgConnection),
     Mysql(sqlx::MySqlConnection),
+    Mssql(Box<Mssql>),
     Sqlite(sqlx::SqliteConnection),
 }
 
@@ -276,6 +281,7 @@ impl Raw {
                 }
                 conn
             }
+            Target::Mssql(s) => Self::Mssql(Box::new(Mssql::open(s, password, tunnel).await?)),
             // No crea el archivo: una ruta mal escrita debe dar error.
             Target::Sqlite { path } => Self::Sqlite(
                 SqliteConnectOptions::new()
@@ -291,6 +297,7 @@ impl Raw {
         match self {
             Self::Postgres(c) => c.close().await?,
             Self::Mysql(c) => c.close().await?,
+            Self::Mssql(c) => c.close().await?,
             Self::Sqlite(c) => c.close().await?,
         }
         Ok(())
@@ -300,6 +307,7 @@ impl Raw {
         match self {
             Self::Postgres(c) => run!(c, sql, limit),
             Self::Mysql(c) => run!(c, sql, limit),
+            Self::Mssql(c) => c.fetch(sql, limit).await,
             Self::Sqlite(c) => run!(c, sql, limit),
         }
     }
@@ -308,7 +316,9 @@ impl Raw {
 impl Conn {
     /// Abre con el límite de tiempo del perfil.
     pub(crate) async fn connect(link: &Link, read_only: bool) -> Result<Self> {
-        let open = Raw::open(link, read_only);
+        // `sqlx` y `tiberius` traen proveedores distintos; sin elegir uno, `rustls` aborta.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let open = Box::pin(Raw::open(link, read_only));
         let raw = match link.target.server() {
             Some(s) => tokio::time::timeout(Duration::from_secs(s.timeout_secs), open)
                 .await
@@ -356,6 +366,7 @@ impl Conn {
                     .set_progress_handler(1000, move || !seen.load(Ordering::Relaxed));
                 How::Flag(flag)
             }
+            Raw::Mssql(c) => How::Signal(Arc::clone(&c.stop)),
             Raw::Postgres(_) => How::Sql(format!(
                 "SELECT pg_cancel_backend({})",
                 self.number("SELECT pg_backend_pid()").await?
@@ -389,11 +400,11 @@ impl Conn {
     }
 }
 
-fn file(path: &Option<String>) -> Option<&str> {
+pub(crate) fn file(path: &Option<String>) -> Option<&str> {
     path.as_deref().filter(|p| !p.trim().is_empty())
 }
 
-fn client_identity(s: &Server) -> Result<Option<(&str, &str)>> {
+pub(crate) fn client_identity(s: &Server) -> Result<Option<(&str, &str)>> {
     match (file(&s.tls.cert), file(&s.tls.key)) {
         (Some(cert), Some(key)) => Ok(Some((cert, key))),
         (None, None) => Ok(None),
@@ -407,6 +418,8 @@ enum How {
     /// SQL que se manda por otra conexión.
     Sql(String),
     Flag(Arc<AtomicBool>),
+    /// La propia conexión avisa al servidor.
+    Signal(Arc<tokio::sync::watch::Sender<bool>>),
 }
 
 /// Cancela la consulta en curso de una sesión, sin esperar a que termine.
@@ -422,16 +435,26 @@ pub(crate) struct Running<'a>(&'a Canceller);
 impl Drop for Running<'_> {
     fn drop(&mut self) {
         self.0.running.store(false, Ordering::SeqCst);
-        if let How::Flag(flag) = &self.0.how {
-            flag.store(false, Ordering::SeqCst);
-        }
+        self.0.set(false);
     }
 }
 
 impl Canceller {
     pub(crate) fn start(&self) -> Running<'_> {
+        // Una cancelación que llegó tarde no debe alcanzar a la consulta siguiente.
+        self.set(false);
         self.running.store(true, Ordering::SeqCst);
         Running(self)
+    }
+
+    fn set(&self, stop: bool) {
+        match &self.how {
+            How::Flag(flag) => flag.store(stop, Ordering::SeqCst),
+            How::Signal(signal) => {
+                signal.send_replace(stop);
+            }
+            How::Sql(_) => {}
+        }
     }
 
     /// `false` si no había nada que cancelar.
@@ -440,7 +463,7 @@ impl Canceller {
             return Ok(false);
         }
         match &self.how {
-            How::Flag(flag) => flag.store(true, Ordering::SeqCst),
+            How::Flag(_) | How::Signal(_) => self.set(true),
             How::Sql(sql) => {
                 let mut conn = Conn::connect(&self.link, false).await?;
                 // La consulta pudo terminar mientras se abría la conexión.

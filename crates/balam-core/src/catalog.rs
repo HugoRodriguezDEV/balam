@@ -48,6 +48,16 @@ pub struct Catalog {
     engine: Engine,
 }
 
+/// Tipo con su longitud, como se escribe en un `CREATE TABLE`. `c` es la columna e `y`, su tipo.
+pub(crate) const MSSQL_TYPE: &str = "CASE \
+    WHEN y.name IN ('char', 'varchar', 'binary', 'varbinary') \
+      THEN y.name + '(' + IIF(c.max_length = -1, 'max', CAST(c.max_length AS varchar(9))) + ')' \
+    WHEN y.name IN ('nchar', 'nvarchar') \
+      THEN y.name + '(' + IIF(c.max_length = -1, 'max', CAST(c.max_length / 2 AS varchar(9))) + ')' \
+    WHEN y.name IN ('decimal', 'numeric') THEN CONCAT(y.name, '(', c.precision, ',', c.scale, ')') \
+    WHEN y.name IN ('datetime2', 'datetimeoffset', 'time') THEN CONCAT(y.name, '(', c.scale, ')') \
+    ELSE y.name END";
+
 type Rows = Vec<Vec<Option<String>>>;
 
 fn text(row: &mut [Option<String>], i: usize) -> String {
@@ -58,6 +68,7 @@ pub(crate) fn literal(s: &str, engine: Engine) -> String {
     let s = s.replace('\'', "''");
     match engine {
         Engine::Mysql => format!("'{}'", s.replace('\\', "\\\\")),
+        Engine::Mssql => format!("N'{s}'"),
         _ => format!("'{s}'"),
     }
 }
@@ -65,6 +76,7 @@ pub(crate) fn literal(s: &str, engine: Engine) -> String {
 pub(crate) fn quote(id: &str, engine: Engine) -> String {
     match engine {
         Engine::Mysql => format!("`{}`", id.replace('`', "``")),
+        Engine::Mssql => format!("[{}]", id.replace(']', "]]")),
         _ => format!("\"{}\"", id.replace('"', "\"\"")),
     }
 }
@@ -96,6 +108,9 @@ impl Catalog {
                  AND has_database_privilege(datname, 'CONNECT') ORDER BY 1"
             }
             Engine::Mysql => "SELECT schema_name FROM information_schema.schemata ORDER BY 1",
+            Engine::Mssql => {
+                "SELECT name FROM sys.databases WHERE HAS_DBACCESS(name) = 1 ORDER BY 1"
+            }
             Engine::Sqlite => return Ok(Vec::new()),
         };
         Ok(self
@@ -117,6 +132,10 @@ impl Catalog {
             Engine::Mysql => {
                 "SELECT table_schema, table_name, table_type = 'VIEW' FROM information_schema.tables \
                  WHERE table_schema = DATABASE() ORDER BY 1, 2"
+            }
+            Engine::Mssql => {
+                "SELECT SCHEMA_NAME(schema_id), name, IIF(type = 'V', 1, 0) FROM sys.objects \
+                 WHERE type IN ('U', 'V') AND is_ms_shipped = 0 ORDER BY 1, 2"
             }
             Engine::Sqlite => {
                 "SELECT 'main', name, type = 'view' FROM sqlite_master WHERE type IN ('table', 'view') \
@@ -161,6 +180,13 @@ impl Catalog {
                  ORDER BY 1, 2, ordinal_position",
                 only("table_schema", "table_name")
             ),
+            Engine::Mssql => format!(
+                "SELECT s.name, o.name, c.name, {MSSQL_TYPE}, c.is_nullable \
+                 FROM sys.columns c JOIN sys.objects o ON o.object_id = c.object_id \
+                 JOIN sys.schemas s ON s.schema_id = o.schema_id JOIN sys.types y ON y.user_type_id = c.user_type_id \
+                 WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0{} ORDER BY 1, 2, c.column_id",
+                only("s.name", "o.name")
+            ),
             Engine::Sqlite => format!(
                 "SELECT 'main', m.name, c.name, c.type, c.\"notnull\" = 0 AND c.pk = 0 \
                  FROM sqlite_master m JOIN pragma_table_xinfo(m.name) c \
@@ -202,6 +228,14 @@ impl Catalog {
                  FROM information_schema.routines r WHERE r.routine_schema = DATABASE() \
                  UNION ALL SELECT trigger_name, trigger_schema, trigger_name, event_object_table, 't' \
                  FROM information_schema.triggers WHERE trigger_schema = DATABASE() ORDER BY 2, 3, 4"
+            }
+            Engine::Mssql => {
+                "SELECT o.object_id, SCHEMA_NAME(o.schema_id), o.name, \
+                 COALESCE(IIF(o.type = 'TR', OBJECT_NAME(o.parent_object_id), \
+                   STUFF((SELECT ', ' + p.name + ' ' + TYPE_NAME(p.user_type_id) FROM sys.parameters p \
+                     WHERE p.object_id = o.object_id AND p.parameter_id > 0 ORDER BY p.parameter_id FOR XML PATH('')), 1, 2, '')), ''), \
+                 CASE o.type WHEN 'P' THEN 'p' WHEN 'TR' THEN 't' ELSE 'f' END \
+                 FROM sys.objects o WHERE o.type IN ('P', 'FN', 'IF', 'TF', 'TR') AND o.is_ms_shipped = 0 ORDER BY 2, 3"
             }
             Engine::Sqlite => {
                 "SELECT name, 'main', name, tbl_name, 't' FROM sqlite_master WHERE type = 'trigger' ORDER BY 3"
@@ -245,6 +279,12 @@ impl Catalog {
             }
             (Engine::Mysql, RoutineKind::Trigger) => {
                 (format!("SHOW CREATE TRIGGER {}", quote(id, e)), 2)
+            }
+            (Engine::Mssql, _) => {
+                let oid: i32 = id
+                    .parse()
+                    .map_err(|_| Error::Other("Identificador inválido.".into()))?;
+                (format!("SELECT OBJECT_DEFINITION({oid})"), 0)
             }
             (Engine::Sqlite, _) => (
                 format!(

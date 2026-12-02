@@ -3,7 +3,7 @@ import * as api from './api'
 import { ENVIRONMENTS, type Environment } from './design/EnvBadge'
 import { Icon } from './design/Icon'
 
-const PORTS = { postgres: 5432, mysql: 3306 }
+const PORTS = { postgres: 5432, mysql: 3306, mssql: 1433 }
 
 type Props = {
   profile: api.Profile
@@ -45,6 +45,8 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
         ...server,
         engine,
         port: PORTS[engine],
+        // SQL Server no sabe verificar solo la CA.
+        ...(engine === 'mssql' && server?.tls.mode === 'verify-ca' && { tls: { ...server.tls, mode: 'verify-full' as const } }),
       },
     })
   }
@@ -84,6 +86,9 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
               <input type="number" min={1} max={65535} value={target.port || ''} onChange={(e) => setServer({ port: e.target.valueAsNumber || 0 })} required />
             </label>
           </div>
+          {target.engine === 'mssql' && (
+            <p className="hint">Para una instancia con nombre escribe <code>servidor\instancia</code>: el puerto se busca solo. Por SSH escribe el puerto de la instancia.</p>
+          )}
           <label>Base de datos<input value={target.database} onChange={(e) => setServer({ database: e.target.value })} spellCheck={false} required /></label>
           <div className="pair">
             <label>Usuario<input value={target.user} onChange={(e) => setServer({ user: e.target.value })} spellCheck={false} autoComplete="off" required /></label>
@@ -125,7 +130,7 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
           <label>
             TLS
             <select value={server.tls.mode} onChange={(e) => setServer({ tls: { ...server.tls, mode: e.target.value as api.TlsMode } })}>
-              {(Object.keys(api.TLS_MODES) as api.TlsMode[]).map((id) => <option key={id} value={id}>{api.TLS_MODES[id]}</option>)}
+              {(Object.keys(api.TLS_MODES) as api.TlsMode[]).filter((id) => target.engine !== 'mssql' || id !== 'verify-ca').map((id) => <option key={id} value={id}>{api.TLS_MODES[id]}</option>)}
             </select>
           </label>
           <FileField label="Certificado de la CA (opcional)" value={server.tls.ca} onChange={(ca) => setServer({ tls: { ...server.tls, ca } })} />
@@ -203,6 +208,9 @@ function SshFields({ ssh, onChange, secret, onSecret, saved }: SshProps) {
 function weakPoints({ environment, target, read_only, critical, team }: api.Profile) {
   const out: string[] = []
   const tls = target.engine === 'sqlite' ? null : target.tls.mode
+  if (target.engine === 'mssql' && read_only) {
+    out.push('SQL Server no tiene un modo de solo lectura: aquí solo protege el análisis de Balam. Usa un usuario que solo tenga db_datareader.')
+  }
   if (environment === 'production') {
     if (tls && tls !== 'verify-full') out.push('Con este modo de TLS, alguien en la red podría hacerse pasar por producción.')
     if (!read_only) out.push('Producción se abrirá con permiso de escritura.')
