@@ -13,3 +13,6 @@ tauri-build = { version = "2", features = [] }
 balam-core = { path = "../crates/balam-core" }
 tauri = { version = "2", features = [] }
 tokio.workspace = true
+serde.workspace = true
+tauri-plugin-dialog = "2"
+uuid = { version = "1", features = ["v4"] }

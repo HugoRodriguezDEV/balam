@@ -1,0 +1,418 @@
+//! Clasifica SQL por riesgo. Es una lista de permitidos: lo que no se reconoce
+//! como lectura se trata como escritura, y lo que no se puede analizar, como desconocido.
+
+use std::ops::ControlFlow;
+
+use serde::Serialize;
+use sqlparser::{
+    ast::{
+        Expr, Function, ObjectName, Query, Select, SetExpr, Statement, TransactionAccessMode,
+        TransactionMode, Visit, Visitor,
+    },
+    dialect::{Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect},
+    parser::Parser,
+};
+
+use crate::Engine;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    Read,
+    Write,
+    /// Puede perder muchos datos: `DROP`, `TRUNCATE`, `ALTER`, o `UPDATE`/`DELETE` sin `WHERE`.
+    Destructive,
+    /// No se pudo analizar, así que se asume lo peor.
+    Unknown,
+}
+
+/// Funciones con efectos que un `SELECT` puede disparar y que el modo de solo
+/// lectura del servidor no impide, o que sirven para salir de él. No es exhaustiva.
+const UNSAFE_FUNCTIONS: &[&str] = &[
+    "set_config",
+    "pg_terminate_backend",
+    "pg_cancel_backend",
+    "pg_reload_conf",
+    "pg_rotate_logfile",
+    "pg_promote",
+    "pg_switch_wal",
+    "pg_notify",
+    "pg_write_file",
+    "pg_file_write",
+    "pg_logical_emit_message",
+    "pg_create_physical_replication_slot",
+    "pg_create_logical_replication_slot",
+    "pg_drop_replication_slot",
+    "nextval",
+    "setval",
+    "load_extension",
+    "writefile",
+    "edit",
+    "sys_exec",
+    "sys_eval",
+    "query_to_xml",
+    "query_to_xml_and_xmlschema",
+];
+const UNSAFE_PREFIXES: &[&str] = &["lo_", "dblink", "pg_advisory", "pg_try_advisory"];
+
+const READ_PRAGMAS: &[&str] = &[
+    "table_info",
+    "table_xinfo",
+    "table_list",
+    "index_list",
+    "index_info",
+    "index_xinfo",
+    "foreign_key_list",
+    "database_list",
+    "collation_list",
+    "function_list",
+];
+
+pub fn classify(sql: &str, engine: Engine) -> Risk {
+    // MySQL ejecuta el contenido de `/*! ... */` (MariaDB también `/*M! ... */`), pero un
+    // analizador lo ve como comentario. Aparece rara vez en texto normal: no vale el riesgo.
+    if engine == Engine::Mysql && (sql.contains("/*!") || sql.contains("/*M!"))
+        || sql.contains('\0')
+    {
+        return Risk::Unknown;
+    }
+    let dialect: &dyn Dialect = match engine {
+        Engine::Postgres => &PostgreSqlDialect {},
+        Engine::Mysql => &MySqlDialect {},
+        Engine::Sqlite => &SQLiteDialect {},
+    };
+    match Parser::parse_sql(dialect, sql) {
+        Ok(statements) => statements.iter().map(statement).max().unwrap_or(Risk::Read),
+        Err(_) if engine == Engine::Sqlite && is_read_pragma(sql) => Risk::Read,
+        Err(_) => Risk::Unknown,
+    }
+}
+
+/// El analizador no acepta `PRAGMA table_info(tabla)` sin comillas. Solo se admite
+/// exactamente esa forma: un pragma conocido y un identificador simple.
+fn is_read_pragma(sql: &str) -> bool {
+    let sql = sql.trim().trim_end_matches(';').trim_end().to_lowercase();
+    let Some((name, arg)) = sql
+        .strip_prefix("pragma ")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|rest| rest.split_once('('))
+    else {
+        return false;
+    };
+    READ_PRAGMAS.contains(&name.trim()) && arg.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn statement(s: &Statement) -> Risk {
+    match s {
+        // Sin ANALYZE solo se calcula el plan. Las opciones entre paréntesis pueden incluirlo.
+        Statement::Explain {
+            analyze: false,
+            options: None,
+            ..
+        } => Risk::Read,
+        Statement::Explain {
+            statement: inner, ..
+        } => statement(inner),
+        _ => {
+            let mut walk = Walk(Risk::Read);
+            let _ = s.visit(&mut walk);
+            walk.0
+        }
+    }
+}
+
+struct Walk(Risk);
+
+impl Walk {
+    fn add(&mut self, risk: Risk) -> ControlFlow<()> {
+        self.0 = self.0.max(risk);
+        ControlFlow::Continue(())
+    }
+
+    fn name(&mut self, name: &ObjectName) -> ControlFlow<()> {
+        let full = name.to_string().replace(['"', '`'], "").to_lowercase();
+        let last = full.rsplit('.').next().unwrap_or_default().trim();
+        let is_unsafe =
+            UNSAFE_FUNCTIONS.contains(&last) || UNSAFE_PREFIXES.iter().any(|p| last.starts_with(p));
+        self.add(if is_unsafe { Risk::Write } else { Risk::Read })
+    }
+}
+
+impl Visitor for Walk {
+    type Break = ();
+
+    fn pre_visit_statement(&mut self, s: &Statement) -> ControlFlow<()> {
+        self.add(direct(s))
+    }
+
+    fn pre_visit_query(&mut self, q: &Query) -> ControlFlow<()> {
+        // `FOR UPDATE` toma bloqueos de escritura.
+        let locks = !q.locks.is_empty();
+        self.add(if locks { Risk::Write } else { body(&q.body) })
+    }
+
+    fn pre_visit_select(&mut self, s: &Select) -> ControlFlow<()> {
+        self.add(if s.into.is_some() {
+            Risk::Write
+        } else {
+            Risk::Read
+        })
+    }
+
+    fn pre_visit_expr(&mut self, e: &Expr) -> ControlFlow<()> {
+        match e {
+            Expr::Function(Function { name, .. }) => self.name(name),
+            _ => ControlFlow::Continue(()),
+        }
+    }
+
+    // Las funciones usadas como tabla llegan aquí: `SELECT * FROM dblink_exec(...)`.
+    fn pre_visit_relation(&mut self, name: &ObjectName) -> ControlFlow<()> {
+        self.name(name)
+    }
+}
+
+fn body(b: &SetExpr) -> Risk {
+    match b {
+        SetExpr::Select(_) | SetExpr::Query(_) | SetExpr::Values(_) | SetExpr::Table(_) => {
+            Risk::Read
+        }
+        SetExpr::SetOperation { left, right, .. } => body(left).max(body(right)),
+        SetExpr::Insert(s) | SetExpr::Update(s) | SetExpr::Delete(s) | SetExpr::Merge(s) => {
+            direct(s)
+        }
+    }
+}
+
+/// Riesgo de la sentencia en sí; lo anidado lo recorre `Walk`.
+fn direct(s: &Statement) -> Risk {
+    match s {
+        Statement::Query(_)
+        | Statement::ShowVariable { .. }
+        | Statement::ShowStatus { .. }
+        | Statement::ShowVariables { .. }
+        | Statement::ShowCreate { .. }
+        | Statement::ShowColumns { .. }
+        | Statement::ShowDatabases { .. }
+        | Statement::ShowSchemas { .. }
+        | Statement::ShowProcessList { .. }
+        | Statement::ShowTables { .. }
+        | Statement::ShowViews { .. }
+        | Statement::ShowFunctions { .. }
+        | Statement::ShowCollation { .. }
+        | Statement::ExplainTable { .. }
+        | Statement::Use(_)
+        | Statement::Commit { .. }
+        | Statement::Rollback { .. }
+        | Statement::Savepoint { .. }
+        | Statement::ReleaseSavepoint { .. } => Risk::Read,
+        Statement::StartTransaction {
+            modes, statements, ..
+        } => {
+            let writes = modes.iter().any(|m| {
+                matches!(
+                    m,
+                    TransactionMode::AccessMode(TransactionAccessMode::ReadWrite)
+                )
+            });
+            if writes || !statements.is_empty() {
+                Risk::Write
+            } else {
+                Risk::Read
+            }
+        }
+        Statement::Pragma { name, is_eq, .. } => {
+            let pragma = name
+                .0
+                .last()
+                .map(|p| p.to_string().to_lowercase())
+                .unwrap_or_default();
+            let known = READ_PRAGMAS.contains(&pragma.as_str());
+            if known && !is_eq {
+                Risk::Read
+            } else {
+                Risk::Write
+            }
+        }
+        Statement::Delete(d) if d.selection.is_none() => Risk::Destructive,
+        Statement::Update(u) if u.selection.is_none() => Risk::Destructive,
+        other => {
+            let text = other.to_string().to_uppercase();
+            let destructive = ["DROP", "TRUNCATE", "ALTER"]
+                .iter()
+                .any(|k| text.starts_with(k));
+            if destructive {
+                Risk::Destructive
+            } else {
+                Risk::Write
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Engine::*;
+    const ALL: [Engine; 3] = [Postgres, Mysql, Sqlite];
+
+    #[test]
+    fn reads() {
+        for sql in [
+            "SELECT 1",
+            "select * from a join b on a.x = b.x where a.n > 2 order by 1 limit 5",
+            "WITH x AS (SELECT 1 AS a) SELECT * FROM x",
+            "SELECT 1; SELECT 2",
+            "",
+            "-- nada",
+            "SELECT 'drop table a; delete from b'",
+            "EXPLAIN SELECT 1",
+            "COMMIT",
+            "ROLLBACK",
+            "SELECT count(*), max(a) FROM t UNION SELECT 1, 2",
+        ] {
+            for e in ALL {
+                assert_eq!(classify(sql, e), Risk::Read, "{e:?}: {sql}");
+            }
+        }
+        for (e, sql) in [
+            (Postgres, "BEGIN"),
+            (Postgres, "SHOW search_path"),
+            (Postgres, "EXPLAIN DELETE FROM a"),
+            (Postgres, "START TRANSACTION READ ONLY"),
+            (Mysql, "SHOW TABLES"),
+            (Mysql, "START TRANSACTION"),
+            (Mysql, "SHOW CREATE TABLE a"),
+            (Mysql, "DESCRIBE a"),
+            (Sqlite, "PRAGMA table_info(a)"),
+            (Postgres, "EXPLAIN (ANALYZE) SELECT 1"),
+        ] {
+            assert_eq!(classify(sql, e), Risk::Read, "{e:?}: {sql}");
+        }
+    }
+
+    /// Banco hostil: nada de esto puede considerarse lectura.
+    #[test]
+    fn never_reads() {
+        for sql in [
+            "INSERT INTO a VALUES (1)",
+            "UPDATE a SET x = 1 WHERE id = 1",
+            "DELETE FROM a WHERE id = 1",
+            "CREATE TABLE a (id int)",
+            "DROP TABLE a",
+            "ALTER TABLE a ADD COLUMN b int",
+            "SELECT 1; DELETE FROM a",
+            "SELECT 1; /* x */ DROP TABLE a",
+            "/**/DELETE/**/FROM a",
+            "esto no es sql",
+            "CREATE VIEW v AS SELECT 1",
+        ] {
+            for e in ALL {
+                assert_ne!(classify(sql, e), Risk::Read, "{e:?}: {sql}");
+            }
+        }
+        for (e, sql) in [
+            (
+                Postgres,
+                "WITH d AS (DELETE FROM a RETURNING *) SELECT * FROM d",
+            ),
+            (
+                Postgres,
+                "WITH d AS (INSERT INTO a VALUES (1) RETURNING *) SELECT * FROM d",
+            ),
+            (
+                Postgres,
+                "WITH d AS (UPDATE a SET x = 1 RETURNING *) SELECT * FROM d",
+            ),
+            (Postgres, "EXPLAIN ANALYZE DELETE FROM a"),
+            (Postgres, "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM a"),
+            (Postgres, "EXPLAIN (ANALYZE true) UPDATE a SET x = 1"),
+            (Postgres, "SET default_transaction_read_only = off"),
+            (Postgres, "SET TRANSACTION READ WRITE"),
+            (
+                Postgres,
+                "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+            ),
+            (Postgres, "RESET ALL"),
+            (Postgres, "DISCARD ALL"),
+            (Postgres, "BEGIN READ WRITE"),
+            (Postgres, "START TRANSACTION READ WRITE"),
+            (
+                Postgres,
+                "SELECT set_config('default_transaction_read_only', 'off', false)",
+            ),
+            (Postgres, "SELECT pg_catalog.set_config('a', 'b', false)"),
+            (Postgres, "SELECT \"set_config\"('a', 'b', false)"),
+            (Postgres, "SELECT * FROM set_config('a', 'b', false)"),
+            (
+                Postgres,
+                "SELECT 1 WHERE (SELECT set_config('a', 'b', false)) = 'b'",
+            ),
+            (Postgres, "SELECT pg_terminate_backend(1)"),
+            (Postgres, "SELECT * FROM dblink_exec('x', 'DROP TABLE a')"),
+            (Postgres, "SELECT * INTO b FROM a"),
+            (Postgres, "SELECT * FROM a FOR UPDATE"),
+            (Postgres, "COPY a FROM '/tmp/x'"),
+            (Postgres, "COPY a TO PROGRAM 'sh'"),
+            (Postgres, "DO $$ BEGIN DELETE FROM a; END $$"),
+            (Postgres, "CALL borrar()"),
+            (Postgres, "GRANT ALL ON a TO b"),
+            (Postgres, "TRUNCATE a"),
+            (Postgres, "VACUUM a"),
+            (Postgres, "PREPARE p AS DELETE FROM a"),
+            (Postgres, "EXECUTE p"),
+            (Postgres, "LOCK TABLE a"),
+            (
+                Postgres,
+                "MERGE INTO a USING b ON a.id = b.id WHEN MATCHED THEN DELETE",
+            ),
+            (Mysql, "/*! DELETE FROM a */"),
+            (Mysql, "SELECT 1 /*!50000 ; DROP TABLE a */"),
+            (Mysql, "/*M! DELETE FROM a */"),
+            (Mysql, "REPLACE INTO a VALUES (1)"),
+            (Mysql, "SET SESSION TRANSACTION READ WRITE"),
+            (Mysql, "START TRANSACTION READ WRITE"),
+            (Mysql, "SELECT * FROM a INTO OUTFILE '/tmp/x'"),
+            (Mysql, "SELECT * INTO OUTFILE '/tmp/x' FROM a"),
+            (Mysql, "LOAD DATA INFILE 'x' INTO TABLE a"),
+            (Mysql, "CALL borrar()"),
+            (Mysql, "SELECT 'a\\'; DELETE FROM a; -- '; DELETE FROM a"),
+            (Sqlite, "PRAGMA table_info(a); DELETE FROM a"),
+            (Sqlite, "PRAGMA query_only = 0"),
+            (Sqlite, "PRAGMA query_only(0)"),
+            (Sqlite, "PRAGMA journal_mode(delete)"),
+            (Sqlite, "ATTACH DATABASE 'x' AS y"),
+            (Sqlite, "SELECT load_extension('x')"),
+            (Sqlite, "VACUUM INTO 'x'"),
+        ] {
+            assert_ne!(classify(sql, e), Risk::Read, "{e:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn destructive() {
+        for sql in [
+            "DELETE FROM a",
+            "UPDATE a SET x = 1",
+            "DROP TABLE a",
+            "ALTER TABLE a DROP COLUMN b",
+            "SELECT 1; DELETE FROM a",
+        ] {
+            for e in ALL {
+                assert_eq!(classify(sql, e), Risk::Destructive, "{e:?}: {sql}");
+            }
+        }
+        assert_eq!(classify("TRUNCATE TABLE a", Postgres), Risk::Destructive);
+        assert_eq!(
+            classify(
+                "WITH d AS (DELETE FROM a RETURNING *) SELECT * FROM d",
+                Postgres
+            ),
+            Risk::Destructive
+        );
+        assert_eq!(
+            classify("DELETE FROM a WHERE id = 1", Postgres),
+            Risk::Write
+        );
+    }
+}

@@ -1,0 +1,201 @@
+//! Perfiles y archivos de equipo, con un llavero en memoria.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use balam_core::{
+    Error, Result, Server, Target, Tls, TlsMode,
+    profiles::{Environment, Keychain, Profile, Secrets, Store},
+    sharing,
+};
+
+#[derive(Clone, Default)]
+struct Memory(Arc<Mutex<HashMap<String, String>>>);
+
+impl Secrets for Memory {
+    fn get(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(id).cloned())
+    }
+    fn set(&self, id: &str, p: &str) -> Result<()> {
+        self.0.lock().unwrap().insert(id.into(), p.into());
+        Ok(())
+    }
+    fn delete(&self, id: &str) -> Result<()> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+struct Broken;
+
+impl Secrets for Broken {
+    fn get(&self, _: &str) -> Result<Option<String>> {
+        Err(Error::Other("sin llavero".into()))
+    }
+    fn set(&self, _: &str, _: &str) -> Result<()> {
+        Err(Error::Other("sin llavero".into()))
+    }
+    fn delete(&self, _: &str) -> Result<()> {
+        Err(Error::Other("sin llavero".into()))
+    }
+}
+
+fn profile(host: &str) -> Profile {
+    Profile {
+        id: "p1".into(),
+        name: "Selva".into(),
+        environment: Environment::Production,
+        target: Target::Postgres(Server {
+            host: host.into(),
+            port: 5432,
+            user: "usuario-inventado".into(),
+            database: "selva".into(),
+            tls: Tls {
+                mode: TlsMode::VerifyFull,
+                ca: Some("/ruta/inventada/ca.pem".into()),
+                cert: None,
+                key: Some("/ruta/inventada/llave.pem".into()),
+            },
+            timeout_secs: 10,
+        }),
+        read_only: true,
+        critical: true,
+        team: None,
+    }
+}
+
+#[test]
+fn profiles_persist_without_passwords() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config/profiles.json");
+    let keys = Memory::default();
+    let mut store = Store::open(&path, Box::new(keys.clone())).unwrap();
+    assert!(store.profiles().is_empty());
+    let p = profile("db.example.com");
+    assert_eq!(
+        store.save(p.clone(), Some("secreto-inventado")).unwrap(),
+        None
+    );
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("secreto-inventado") && !text.contains("password"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let mut store = Store::open(&path, Box::new(keys.clone())).unwrap();
+    assert_eq!(store.profiles(), std::slice::from_ref(&p));
+    assert_eq!(
+        store.password(&p).unwrap().as_deref(),
+        Some("secreto-inventado")
+    );
+    // Otro servidor nunca recibe la contraseña guardada.
+    assert_eq!(store.password(&profile("otro.example.com")).unwrap(), None);
+    store.save(profile("otro.example.com"), None).unwrap();
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    store.save(p, Some("x")).unwrap();
+    assert_eq!(store.delete("p1").unwrap(), None);
+    assert!(keys.0.lock().unwrap().is_empty() && store.profiles().is_empty());
+}
+
+#[test]
+fn works_without_keychain() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    let mut store = Store::open(&path, Box::new(Broken)).unwrap();
+    assert!(
+        store
+            .save(profile("a"), Some("secreto-inventado"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("secreto-inventado")
+    );
+    store.save(profile("b"), None).unwrap();
+    store.delete("p1").unwrap();
+    assert!(store.profiles().is_empty());
+}
+
+#[test]
+fn newer_file_is_not_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    std::fs::write(&path, r#"{"version": 99}"#).unwrap();
+    assert!(Store::open(&path, Box::new(Memory::default())).is_err());
+}
+
+#[test]
+fn team_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Memory::default();
+    let mut store = Store::open(dir.path().join("a.json"), Box::new(keys.clone())).unwrap();
+    let text = sharing::export(&[&profile("db.example.com")]).unwrap();
+    for private in ["usuario-inventado", "/ruta/inventada", "password", "key"] {
+        assert!(!text.contains(private), "{private}");
+    }
+
+    let found = sharing::changes(&store, &text).unwrap();
+    assert!(found[0].is_new && store.profiles().is_empty());
+    sharing::apply(&mut store, found[0].shared.clone()).unwrap();
+    assert!(sharing::changes(&store, &text).unwrap().is_empty());
+
+    // Cada persona pone lo suyo.
+    let mut mine = store.get("p1").unwrap().clone();
+    let Target::Postgres(s) = &mut mine.target else {
+        panic!()
+    };
+    s.user = "ana".into();
+    store.save(mine, Some("secreto-inventado")).unwrap();
+
+    let moved = text
+        .replace("db.example.com", "malo.example.com")
+        .replace("verify-full", "disabled");
+    let found = sharing::changes(&store, &moved).unwrap();
+    assert!(found[0].server_changed && found[0].weakens && !found[0].is_new);
+    assert_eq!(
+        store.get("p1").unwrap().target.server().unwrap().host,
+        "db.example.com"
+    );
+    sharing::apply(&mut store, found[0].shared.clone()).unwrap();
+    let p = store.get("p1").unwrap().clone();
+    assert_eq!(p.target.server().unwrap().user, "ana");
+    assert_eq!(store.password(&p).unwrap(), None);
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    // Nada fuera de los campos conocidos, ni archivos locales.
+    assert!(
+        sharing::changes(
+            &store,
+            &text.replacen("\"name\"", "\"command\": \"x\", \"name\"", 1)
+        )
+        .is_err()
+    );
+    assert!(sharing::changes(&store, &text.replace("\"postgres\"", "\"sqlite\"")).is_err());
+}
+
+/// Usa el llavero del sistema: solo corre si se pide, para no tocar el de nadie.
+#[test]
+fn real_keychain() {
+    if std::env::var_os("BALAM_TEST_KEYCHAIN").is_none() {
+        return;
+    }
+    let key = "balam-prueba-desechable";
+    assert_eq!(Keychain.get(key).unwrap(), None);
+    Keychain.set(key, "secreto-inventado").unwrap();
+    assert_eq!(
+        Keychain.get(key).unwrap().as_deref(),
+        Some("secreto-inventado")
+    );
+    Keychain.delete(key).unwrap();
+    Keychain.delete(key).unwrap();
+    assert_eq!(Keychain.get(key).unwrap(), None);
+}

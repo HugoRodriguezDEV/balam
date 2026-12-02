@@ -21,6 +21,10 @@ Muchas bases de producción solo se alcanzan por un servidor intermedio o piden 
 
 ## Requisitos P0
 
+### 1.5c VPN (viene de la fase 2)
+- [ ] Conecta a un servidor accesible solo por una interfaz VPN.
+- [ ] Si la red deja de responder sin cerrar la conexión, se avisa en un máximo de 60 segundos; ninguna escritura se reintenta.
+
 ### 1.5a Túneles SSH
 - [ ] Autenticación por agente, llave (con o sin frase) y contraseña; los secretos van al llavero.
 - [ ] SSH y TLS se pueden usar por separado o juntos, en todos los motores de servidor. SSH protege hasta el bastión; TLS, hasta la base.
