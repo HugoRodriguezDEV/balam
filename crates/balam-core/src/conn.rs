@@ -74,6 +74,15 @@ impl Link {
         }
     }
 
+    pub(crate) fn password(&self) -> &str {
+        &self.password
+    }
+
+    /// Puerto local del túnel, si hay uno.
+    pub(crate) fn tunnel_port(&self) -> Option<u16> {
+        self.tunnel.as_ref().map(|t| t.port())
+    }
+
     pub(crate) fn with_database(&self, database: &str) -> Self {
         let mut link = self.clone();
         if let Target::Postgres(s) | Target::Mysql(s) | Target::Mssql(s) = &mut link.target {

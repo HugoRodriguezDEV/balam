@@ -18,7 +18,7 @@ sqlparser = { version = "0.64", features = ["visitor"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "sqlite"] }
 thiserror = "2"
 tiberius = { version = "0.13.0", default-features = false, features = ["tds73", "rustls", "sql-browser-tokio"] }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "process", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 
 [dev-dependencies]

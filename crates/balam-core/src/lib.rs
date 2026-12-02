@@ -1,5 +1,6 @@
 //! Núcleo de Balam, independiente de la interfaz.
 
+pub mod backup;
 pub mod catalog;
 mod conn;
 pub mod ddl;

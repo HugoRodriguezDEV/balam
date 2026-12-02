@@ -172,7 +172,12 @@ impl Output {
         let mut name = path.as_os_str().to_owned();
         name.push(".parcial");
         let temp = std::path::PathBuf::from(name);
-        let file = fs::File::create(&temp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        // Lleva datos de la base: solo para quien lo crea.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&temp)?;
         Ok((Self { temp, done: false }, std::io::BufWriter::new(file)))
     }
 
