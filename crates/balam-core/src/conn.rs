@@ -9,9 +9,9 @@ use std::{
 };
 
 use futures_util::TryStreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{
-    AssertSqlSafe, Column, ConnectOptions, Connection, Either, Row,
+    AssertSqlSafe, Column, ConnectOptions, Connection, Either, Row, TypeInfo,
     mysql::{MySqlConnectOptions, MySqlSslMode},
     postgres::{PgConnectOptions, PgSslMode},
     sqlite::SqliteConnectOptions,
@@ -23,9 +23,12 @@ use crate::{Error, Result, Server, Target, TlsMode};
 pub const MAX_ROWS: usize = 1000;
 
 /// Filas del último conjunto de resultados. `None` representa `NULL`.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct QueryResult {
     pub columns: Vec<String>,
+    /// Tipo de cada columna según el servidor.
+    #[serde(default)]
+    pub kinds: Vec<String>,
     pub rows: Vec<Vec<Option<String>>>,
     pub rows_affected: u64,
     pub truncated: bool,
@@ -39,6 +42,19 @@ pub(crate) enum Conn {
 
 // `raw_sql` usa el protocolo de texto en PostgreSQL y MySQL, y SQLite convierte
 // a texto por su cuenta; por eso cualquier tipo se puede leer como `String`.
+macro_rules! cell {
+    ($row:expr, $i:expr) => {
+        match $row.try_get_unchecked::<Option<String>, _>($i) {
+            Ok(text) => text,
+            // No es UTF-8 válido: se muestra como binario.
+            Err(_) => $row
+                .try_get_unchecked::<Option<Vec<u8>>, _>($i)?
+                .map(|bytes| crate::conn::hex(&bytes)),
+        }
+    };
+}
+pub(crate) use cell;
+
 macro_rules! run {
     ($conn:expr, $sql:expr, $limit:expr) => {{
         let mut out = QueryResult::default();
@@ -53,6 +69,11 @@ macro_rules! run {
                 Either::Right(row) => {
                     if new_set {
                         out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+                        out.kinds = row
+                            .columns()
+                            .iter()
+                            .map(|c| c.type_info().name().to_owned())
+                            .collect();
                         out.rows.clear();
                         out.truncated = false;
                         new_set = false;
@@ -65,13 +86,7 @@ macro_rules! run {
                     }
                     let mut cells = Vec::with_capacity(row.len());
                     for i in 0..row.len() {
-                        cells.push(match row.try_get_unchecked::<Option<String>, _>(i) {
-                            Ok(text) => text,
-                            // No es UTF-8 válido: se muestra como binario.
-                            Err(_) => row
-                                .try_get_unchecked::<Option<Vec<u8>>, _>(i)?
-                                .map(|bytes| hex(&bytes)),
-                        });
+                        cells.push(cell!(row, i));
                     }
                     out.rows.push(cells);
                 }
@@ -81,7 +96,7 @@ macro_rules! run {
     }};
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::from("0x"), |mut s, b| {
         let _ = write!(s, "{b:02x}");

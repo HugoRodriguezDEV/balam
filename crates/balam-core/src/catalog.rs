@@ -51,7 +51,7 @@ fn text(row: &mut [Option<String>], i: usize) -> String {
     row[i].take().unwrap_or_default()
 }
 
-fn literal(s: &str, engine: Engine) -> String {
+pub(crate) fn literal(s: &str, engine: Engine) -> String {
     let s = s.replace('\'', "''");
     match engine {
         Engine::Mysql => format!("'{}'", s.replace('\\', "\\\\")),

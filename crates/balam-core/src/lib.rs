@@ -2,6 +2,9 @@
 
 pub mod catalog;
 mod conn;
+pub mod export;
+pub mod grid;
+pub mod library;
 pub mod policy;
 pub mod profiles;
 pub mod session;

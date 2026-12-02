@@ -58,7 +58,7 @@ pub struct Transaction {
 /// Una sola conexión por sesión: así `BEGIN`, `SET` y las tablas temporales
 /// siguen vigentes entre una ejecución y la siguiente.
 pub struct Session {
-    conn: Conn,
+    pub(crate) conn: Conn,
     target: Target,
     password: String,
     guard: Guard,

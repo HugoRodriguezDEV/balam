@@ -123,6 +123,7 @@ fn weakens(local: &Profile, shared: &SharedProfile) -> bool {
 
 /// Aplica un cambio ya aceptado por el usuario. Conserva su usuario y sus certificados.
 pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
+    let history = store.get(&shared.id).is_none_or(|p| p.history);
     let old = store
         .get(&shared.id)
         .and_then(|p| p.target.server().cloned());
@@ -155,6 +156,7 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
                 target,
                 read_only: shared.read_only,
                 critical: shared.critical,
+                history,
                 team: Some(shared),
             },
             None,

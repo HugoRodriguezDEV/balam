@@ -26,9 +26,16 @@ pub struct Profile {
     pub target: Target,
     pub read_only: bool,
     pub critical: bool,
+    /// Guardar en esta computadora las consultas ejecutadas.
+    #[serde(default = "yes")]
+    pub history: bool,
     /// Lo que el equipo definió, si el perfil viene de un archivo compartido.
     #[serde(default)]
     pub team: Option<SharedProfile>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Profile {
