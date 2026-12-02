@@ -5,14 +5,16 @@ mod conn;
 pub mod export;
 pub mod grid;
 pub mod library;
+mod mssql;
 pub mod policy;
 pub mod profiles;
 pub mod session;
 pub mod sharing;
+pub mod ssh;
 
 use serde::{Deserialize, Serialize};
 
-pub use conn::{Canceller, MAX_ROWS, QueryResult};
+pub use conn::{Canceller, Link, MAX_ROWS, QueryResult};
 pub use policy::Risk;
 pub use session::{Confirmation, Execution, Guard, Session, Transaction, TxState};
 
@@ -24,8 +26,18 @@ pub enum Error {
         "No hubo respuesta en {0} segundos. Revisa el servidor, el puerto y, si hace falta, tu VPN."
     )]
     Timeout(u64),
+    #[error(
+        "Se perdió la conexión. No se sabe si lo último que ejecutaste se aplicó; nada se reintentó. \
+         Desconecta y vuelve a conectar, y revisa tu red o tu VPN."
+    )]
+    Lost,
     #[error("Esta conexión es de solo lectura y la consulta no se reconoce como lectura.")]
     ReadOnly,
+    #[error(
+        "Consulta cancelada. Con SQL Server eso obliga a reconectar: si había una transacción abierta se revirtió, \
+         y se perdieron las tablas temporales y los SET de la sesión."
+    )]
+    CancelledWithReset,
     #[error("El nombre de la base no coincide.")]
     WrongName,
     #[error("{0}")]
@@ -80,6 +92,7 @@ fn describe_tls(detail: &str) -> String {
 pub enum Engine {
     Postgres,
     Mysql,
+    Mssql,
     Sqlite,
 }
 
@@ -109,6 +122,7 @@ pub struct Tls {
 pub enum Target {
     Postgres(Server),
     Mysql(Server),
+    Mssql(Server),
     Sqlite { path: String },
 }
 
@@ -122,6 +136,8 @@ pub struct Server {
     pub tls: Tls,
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
+    #[serde(default)]
+    pub ssh: Option<ssh::Ssh>,
 }
 
 pub fn default_timeout() -> u64 {
@@ -133,13 +149,14 @@ impl Target {
         match self {
             Self::Postgres(_) => Engine::Postgres,
             Self::Mysql(_) => Engine::Mysql,
+            Self::Mssql(_) => Engine::Mssql,
             Self::Sqlite { .. } => Engine::Sqlite,
         }
     }
 
     pub fn server(&self) -> Option<&Server> {
         match self {
-            Self::Postgres(s) | Self::Mysql(s) => Some(s),
+            Self::Postgres(s) | Self::Mysql(s) | Self::Mssql(s) => Some(s),
             Self::Sqlite { .. } => None,
         }
     }
@@ -147,7 +164,7 @@ impl Target {
     /// Lo que hay que escribir para confirmar una acción destructiva.
     pub fn database_name(&self) -> String {
         match self {
-            Self::Postgres(s) | Self::Mysql(s) => s.database.clone(),
+            Self::Postgres(s) | Self::Mysql(s) | Self::Mssql(s) => s.database.clone(),
             Self::Sqlite { path } => std::path::Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),

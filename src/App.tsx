@@ -1,4 +1,4 @@
-import { MySQL, PostgreSQL, SQLite, sql as sqlLanguage, type SQLNamespace } from '@codemirror/lang-sql'
+import { MSSQL, MySQL, PostgreSQL, SQLite, sql as sqlLanguage, type SQLNamespace } from '@codemirror/lang-sql'
 import { Prec } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -21,7 +21,7 @@ import { Results } from './Results'
 import { SettingsButton } from './Settings'
 import { Splitter } from './Splitter'
 
-const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite }
+const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, mssql: MSSQL, sqlite: SQLite }
 const RUN_KEY = navigator.platform.startsWith('Mac') ? '⌘ ↵' : 'Ctrl ↵'
 const QUERY = 'query'
 const NO_TX: api.Transaction = { state: 'none', seconds: 0, manual: false }

@@ -52,7 +52,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid currentColor; 
 .choice-staging .icon { color: var(--env-staging); }
 .choice-production .icon { color: var(--env-production); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.pair label, .file label, details label:not(.check) { display: grid; gap: 4px; color: var(--muted); }
+.pair label, .file label, .checks > label:not(.check), details label:not(.check) { display: grid; gap: 4px; color: var(--muted); }
 .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .file button { height: 32px; }
 .checks { display: grid; gap: 8px; }
@@ -90,6 +90,7 @@ summary { cursor: pointer; color: var(--muted); }
 .connect input { color: var(--text); }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; }
 .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.choices:has(> label:nth-of-type(4)) { grid-template-columns: repeat(2, 1fr); }
 .choices legend { padding: 0; margin-bottom: 4px; color: var(--muted); }
 .choices label {
   position: relative; display: grid; place-items: center; height: 40px; text-align: center;

@@ -9,8 +9,10 @@ use sqlx::{AssertSqlSafe, Row};
 
 use crate::{
     Confirmation, Engine, Error, Execution, Result, Risk, Session, TxState,
-    catalog::{literal, quote},
-    conn::Conn,
+    catalog::{MSSQL_TYPE, literal, quote},
+    conn::{Conn, Raw, watched},
+    mssql::Item,
+    session::begin,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,12 +173,21 @@ impl Stmt {
                 }
             }};
         }
-        match conn {
-            Conn::Postgres(c) => each!(c),
-            Conn::Mysql(c) => each!(c),
-            Conn::Sqlite(c) => each!(c),
-        }
-        Ok(())
+        watched!(conn, raw => {
+            match raw {
+                Raw::Postgres(c) => each!(c),
+                Raw::Mysql(c) => each!(c),
+                Raw::Sqlite(c) => each!(c),
+                Raw::Mssql(c) => {
+                    c.each(&self.sql, &self.params, |item| match item {
+                        Item::Row(cells) => f(cells),
+                        Item::Columns { .. } => Ok(()),
+                    })
+                    .await?
+                }
+            }
+            Ok(())
+        })
     }
 
     fn new(engine: Engine) -> Self {
@@ -199,6 +210,10 @@ impl Stmt {
             // El doble cast hace que el parámetro viaje como texto y el servidor lo convierta.
             let n = self.params.len();
             self.sql.push_str(&format!("${n}::text::{kind}"));
+        } else if self.engine == Engine::Mssql {
+            let n = self.params.len();
+            let style = mssql_style(kind);
+            self.sql.push_str(&format!("CONVERT({kind}, @P{n}{style})"));
         } else {
             self.sql.push('?');
         }
@@ -207,7 +222,13 @@ impl Stmt {
 
     /// Como `value`, pero para comparar contra el texto de la columna.
     fn text(&mut self, v: Option<String>) -> &mut Self {
-        self.value(v, "text")
+        self.value(
+            v,
+            match self.engine {
+                Engine::Mssql => "nvarchar(max)",
+                _ => "text",
+            },
+        )
     }
 
     /// SQL legible con los valores puestos, solo para mostrarlo.
@@ -219,9 +240,21 @@ impl Stmt {
         while let Some(c) = rest.chars().next() {
             let mut used = c.len_utf8();
             match quoted {
+                // `]]` es un corchete dentro del nombre, no el final.
+                Some(']') if rest.starts_with("]]") => used = 2,
                 Some(q) if c == q => quoted = None,
                 Some(_) => {}
                 None if matches!(c, '"' | '`' | '\'') => quoted = Some(c),
+                None if c == '[' && self.engine == Engine::Mssql => quoted = Some(']'),
+                None if self.engine == Engine::Mssql && rest.starts_with("@P") => {
+                    let digits = rest[2..].chars().take_while(char::is_ascii_digit).count();
+                    match params.next() {
+                        Some(Some(v)) => out.push_str(&literal(v, self.engine)),
+                        _ => out.push_str("NULL"),
+                    }
+                    rest = &rest[2 + digits..];
+                    continue;
+                }
                 None if c == '?' && self.engine != Engine::Postgres || c == '$' => {
                     let digits = rest[1..].chars().take_while(char::is_ascii_digit).count();
                     used += digits;
@@ -253,10 +286,34 @@ fn as_text(c: &GridColumn, e: Engine) -> String {
         Engine::Postgres => format!("{name}::text"),
         Engine::Mysql if c.binary => format!("CONCAT('0x', HEX({name}))"),
         Engine::Mysql => format!("CAST({name} AS CHAR)"),
+        Engine::Mssql if c.binary => {
+            format!("CONVERT(nvarchar(max), CAST({name} AS varbinary(max)), 1)")
+        }
+        Engine::Mssql if c.cast.is_empty() => format!("{name}.ToString()"),
+        Engine::Mssql => format!("CONVERT(nvarchar(max), {name}{})", mssql_style(&c.cast)),
         // Un BLOB puede estar en cualquier columna; la marca lo distingue de un texto igual.
         Engine::Sqlite => format!(
             "CASE typeof({name}) WHEN 'blob' THEN char(1) || 'blob0x' || hex({name}) ELSE CAST({name} AS TEXT) END"
         ),
+    }
+}
+
+/// El servidor escribe 0.1 como `1.0000000000000001e-001`. Esta forma vuelve al mismo número.
+fn shortest(text: String, cast: &str) -> String {
+    match (cast, text.parse::<f64>()) {
+        ("float", Ok(n)) => n.to_string(),
+        ("real", Ok(n)) => (n as f32).to_string(),
+        _ => text,
+    }
+}
+
+/// Formatos sin pérdida y que no dependen del idioma de la sesión.
+fn mssql_style(kind: &str) -> &'static str {
+    match kind.split('(').next().unwrap_or_default() {
+        "date" | "time" | "datetime" | "datetime2" | "smalldatetime" | "datetimeoffset" => ", 121",
+        "float" | "real" => ", 3",
+        "money" | "smallmoney" => ", 2",
+        _ => "",
     }
 }
 
@@ -288,6 +345,25 @@ impl Session {
                  c.extra NOT LIKE '%GENERATED%' OR c.extra LIKE '%DEFAULT_GENERATED%', \
                  c.data_type IN ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob', 'bit', 'geometry'), '' \
                  FROM information_schema.columns c WHERE c.table_schema = {schema} AND c.table_name = {name} ORDER BY c.ordinal_position"
+            ),
+            // `cast` usa el tipo de base. Para texto, sin longitud; los tipos CLR no tienen y van vacíos.
+            Engine::Mssql => format!(
+                "SELECT c.name, {MSSQL_TYPE}, c.is_nullable, \
+                 IIF(EXISTS (SELECT 1 FROM sys.index_columns k WHERE k.object_id = c.object_id AND k.column_id = c.column_id \
+                   AND k.is_included_column = 0 AND k.index_id = (SELECT TOP 1 i.index_id FROM sys.indexes i WHERE i.object_id = c.object_id \
+                     AND i.is_unique = 1 AND i.has_filter = 0 AND i.is_disabled = 0 AND NOT EXISTS (SELECT 1 FROM sys.index_columns n \
+                       JOIN sys.columns m ON m.object_id = n.object_id AND m.column_id = n.column_id \
+                       WHERE n.object_id = i.object_id AND n.index_id = i.index_id AND n.is_included_column = 0 AND m.is_nullable = 1) \
+                     ORDER BY i.is_primary_key DESC, i.index_id)), 1, 0), \
+                 IIF(c.is_computed = 1 OR c.is_identity = 1 OR c.generated_always_type <> 0 OR b.name IS NULL OR b.name = 'sql_variant', 0, 1), \
+                 IIF(b.name IN ('binary', 'varbinary', 'image', 'timestamp'), 1, 0), \
+                 CASE WHEN b.name IN ('varchar', 'char', 'text') THEN 'varchar(max)' WHEN b.name IN ('nvarchar', 'nchar', 'ntext') THEN 'nvarchar(max)' \
+                   WHEN b.name IS NULL THEN '' WHEN y.is_user_defined = 1 AND b.name IN ('decimal', 'numeric') THEN CONCAT('decimal(', c.precision, ',', c.scale, ')') \
+                   WHEN y.is_user_defined = 1 AND b.name IN ('datetime2', 'datetimeoffset', 'time') THEN CONCAT(b.name, '(', c.scale, ')') \
+                   WHEN y.is_user_defined = 1 THEN b.name ELSE {MSSQL_TYPE} END \
+                 FROM sys.columns c JOIN sys.objects o ON o.object_id = c.object_id JOIN sys.types y ON y.user_type_id = c.user_type_id \
+                 LEFT JOIN sys.types b ON b.user_type_id = c.system_type_id AND b.is_assembly_type = 0 \
+                 WHERE SCHEMA_NAME(o.schema_id) = {schema} AND o.name = {name} ORDER BY c.column_id"
             ),
             Engine::Sqlite => format!(
                 "SELECT c.name, c.type, c.\"notnull\" = 0 AND c.pk = 0, c.pk > 0, c.hidden = 0 AND c.type <> '', 0, '' \
@@ -325,7 +401,13 @@ impl Session {
         let is_table = self.is_table(&q.table).await?;
         let s = self.build(q, &columns, is_table, limit)?;
         let names = columns.iter().map(|c| c.name.clone()).collect();
-        let kinds = columns.iter().map(|c| c.kind.clone()).collect();
+        let kinds = columns
+            .iter()
+            .map(|c| match (self.target().engine(), c.kind.as_str()) {
+                (Engine::Mssql, "bit") => "bool".into(),
+                _ => c.kind.clone(),
+            })
+            .collect();
         Ok((names, kinds, s))
     }
 
@@ -364,6 +446,11 @@ impl Session {
                         .replace('!', "!!")
                         .replace('%', "!%")
                         .replace('_', "!_");
+                    // SQL Server también usa `[a-z]` como comodín.
+                    let escaped = match e {
+                        Engine::Mssql => escaped.replace('[', "!["),
+                        _ => escaped,
+                    };
                     let like = if e == Engine::Postgres {
                         "ILIKE"
                     } else {
@@ -402,12 +489,29 @@ impl Session {
         if keys.is_empty() && e == Engine::Postgres && is_table {
             order.push("t.ctid".into());
         }
-        order.extend(keys.iter().cloned());
+        if keys.is_empty() && e == Engine::Mssql {
+            if is_table {
+                order.push("%%physloc%%".into());
+            } else {
+                order.extend(columns.iter().map(|c| as_text(c, e)));
+            }
+        }
+        // SQL Server no admite repetir una columna en ORDER BY.
+        for key in keys {
+            if !order.iter().any(|o| o.trim_end_matches(" DESC") == key) {
+                order.push(key);
+            }
+        }
         if !order.is_empty() {
             s.push(" ORDER BY ").push(&order.join(", "));
         }
         if let Some(limit) = limit {
-            s.push(&format!(" LIMIT {limit} OFFSET {}", q.offset));
+            s.push(&match e {
+                Engine::Mssql => {
+                    format!(" OFFSET {} ROWS FETCH NEXT {limit} ROWS ONLY", q.offset)
+                }
+                _ => format!(" LIMIT {limit} OFFSET {}", q.offset),
+            });
         }
         Ok(s)
     }
@@ -460,6 +564,9 @@ impl Session {
                 "SELECT 1 FROM information_schema.tables WHERE table_schema = {schema} \
                  AND table_name = {name} AND table_type = 'BASE TABLE'"
             ),
+            Engine::Mssql => format!(
+                "SELECT 1 FROM sys.objects WHERE type = 'U' AND SCHEMA_NAME(schema_id) = {schema} AND name = {name}"
+            ),
             Engine::Sqlite => {
                 format!("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = {name}")
             }
@@ -501,14 +608,27 @@ impl Session {
         let nested = self.transaction().state == TxState::Open;
         let keep_open = nested || self.transaction().manual;
         if !nested {
-            self.conn.run("BEGIN").await?;
+            self.conn.run(begin(e)).await?;
         }
-        self.conn.run("SAVEPOINT balam_edit").await?;
+        let (save, release, back) = match e {
+            // Sin RELEASE: el punto se queda hasta terminar la transacción y no estorba.
+            Engine::Mssql => (
+                "SAVE TRANSACTION balam_edit",
+                "SELECT 1",
+                "ROLLBACK TRANSACTION balam_edit",
+            ),
+            _ => (
+                "SAVEPOINT balam_edit",
+                "RELEASE SAVEPOINT balam_edit",
+                "ROLLBACK TO SAVEPOINT balam_edit",
+            ),
+        };
+        self.conn.run(save).await?;
         let outcome = self.apply_all(table, &columns, edits, &statements).await;
         let end = match (&outcome, keep_open) {
-            (Ok(None), true) => self.conn.run("RELEASE SAVEPOINT balam_edit").await,
+            (Ok(None), true) => self.conn.run(release).await,
             (Ok(None), false) => self.conn.run("COMMIT").await,
-            (_, _) if nested => self.conn.run("ROLLBACK TO SAVEPOINT balam_edit").await,
+            (_, _) if nested => self.conn.run(back).await,
             (_, _) => self.conn.run("ROLLBACK").await,
         };
         let probed = self.probe().await;
@@ -660,6 +780,20 @@ fn unchanged(s: &mut Stmt, columns: &[GridColumn], old: &Values) -> Result<()> {
                 .push(&format!("CAST({text} AS BINARY) <=> CAST("))
                 .text(value)
                 .push(" AS BINARY)"),
+            Engine::Mssql if matches!(c.cast.as_str(), "float" | "real") => s
+                .push(&format!(
+                    "EXISTS (SELECT {} INTERSECT SELECT ",
+                    quote(&c.name, e)
+                ))
+                .value(value, &c.cast)
+                .push(")"),
+            // INTERSECT trata dos NULL como iguales; la marca final conserva los espacios del final.
+            Engine::Mssql => s
+                .push(&format!(
+                    "EXISTS (SELECT ({text} + N'|') COLLATE Latin1_General_100_BIN2 INTERSECT SELECT ("
+                ))
+                .text(value)
+                .push(" + N'|') COLLATE Latin1_General_100_BIN2)"),
             Engine::Sqlite => s.push(&format!("{text} IS ")).text(value),
         };
     }
@@ -667,11 +801,12 @@ fn unchanged(s: &mut Stmt, columns: &[GridColumn], old: &Values) -> Result<()> {
 }
 
 async fn execute(conn: &mut Conn, s: &Stmt) -> Result<u64> {
-    Ok(match conn {
-        Conn::Postgres(c) => bound!(s).execute(c).await?.rows_affected(),
-        Conn::Mysql(c) => bound!(s).execute(c).await?.rows_affected(),
-        Conn::Sqlite(c) => bound!(s).execute(c).await?.rows_affected(),
-    })
+    watched!(conn, raw => Ok(match raw {
+        Raw::Postgres(c) => bound!(s).execute(c).await?.rows_affected(),
+        Raw::Mysql(c) => bound!(s).execute(c).await?.rows_affected(),
+        Raw::Sqlite(c) => bound!(s).execute(c).await?.rows_affected(),
+        Raw::Mssql(c) => c.execute(&s.sql, &s.params).await?,
+    }))
 }
 
 async fn fetch(conn: &mut Conn, s: &Stmt, columns: &[GridColumn]) -> Result<Vec<Vec<Cell>>> {
@@ -697,9 +832,25 @@ async fn fetch(conn: &mut Conn, s: &Stmt, columns: &[GridColumn]) -> Result<Vec<
             out
         }};
     }
-    Ok(match conn {
-        Conn::Postgres(c) => rows!(c),
-        Conn::Mysql(c) => rows!(c),
-        Conn::Sqlite(c) => rows!(c),
-    })
+    watched!(conn, raw => Ok(match raw {
+        Raw::Postgres(c) => rows!(c),
+        Raw::Mysql(c) => rows!(c),
+        Raw::Sqlite(c) => rows!(c),
+        Raw::Mssql(c) => {
+            let mut out = Vec::new();
+            c.each(&s.sql, &s.params, |item| {
+                if let Item::Row(row) = item {
+                    let cell = |(value, c): (Option<String>, &GridColumn)| match value {
+                        None => Cell::Null,
+                        Some(binary) if c.binary => Cell::Binary { binary },
+                        Some(text) => Cell::Text(shortest(text, &c.cast)),
+                    };
+                    out.push(row.into_iter().zip(columns).map(cell).collect());
+                }
+                Ok(())
+            })
+            .await?;
+            out
+        }
+    }))
 }

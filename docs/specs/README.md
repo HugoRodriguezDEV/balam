@@ -25,12 +25,12 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 1.2 | Identificación visual del entorno | 2 | ✅ |
 | 1.3 | Modo de solo lectura | 2 | ✅ |
 | 1.4 | Confirmación en entornos críticos | 2 | ✅ |
-| 1.5a | Túneles SSH | 4 | ❌ |
+| 1.5a | Túneles SSH | 4 | ✅ |
 | 1.5b | Certificados SSL/TLS | 2 | ✅ |
-| 1.5c | VPN | 2 y 4 | 🟡 la del sistema; falta probar con una VPN real |
-| 1.5d | Autenticación multifactor | 4 | ❌ |
+| 1.5c | VPN | 2 y 4 | ✅ la del sistema, probada con WireGuard |
+| 1.5d | Autenticación multifactor | 4 | ✅ por SSH |
 | 1.6a | PostgreSQL, MySQL/MariaDB y SQLite | 2 | ✅ |
-| 1.6b | SQL Server | 4 | ❌ |
+| 1.6b | SQL Server | 4 | ✅ con excepciones escritas |
 | 1.6c | MongoDB | 7 | ❌ |
 | 1.6d | Redis | 7 | ❌ |
 | 2.1a | Explorar bases, tablas y vistas | 3 | ✅ |

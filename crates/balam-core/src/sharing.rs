@@ -128,6 +128,8 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
         .get(&shared.id)
         .and_then(|p| p.target.server().cloned());
     let server = Server {
+        // El bastión es un acceso personal: no viaja en el archivo.
+        ssh: old.as_ref().and_then(|s| s.ssh.clone()),
         host: shared.host.clone(),
         port: shared.port,
         database: shared.database.clone(),
@@ -141,6 +143,7 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
     let target = match shared.engine {
         Engine::Postgres => Target::Postgres(server),
         Engine::Mysql => Target::Mysql(server),
+        Engine::Mssql => Target::Mssql(server),
         Engine::Sqlite => {
             return Err(Error::Other(
                 "Un perfil de equipo no puede abrir archivos locales.".into(),

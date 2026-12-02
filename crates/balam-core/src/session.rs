@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Engine, Error, Result, Risk, Target,
-    conn::{Canceller, Conn, QueryResult},
+    conn::{Canceller, Conn, Link, QueryResult},
     policy,
 };
 
@@ -59,8 +59,6 @@ pub struct Transaction {
 /// siguen vigentes entre una ejecución y la siguiente.
 pub struct Session {
     pub(crate) conn: Conn,
-    target: Target,
-    password: String,
     guard: Guard,
     pending: Option<(u64, String)>,
     next_token: u64,
@@ -72,12 +70,14 @@ pub struct Session {
 
 impl Session {
     pub async fn connect(target: &Target, password: &str, guard: Guard) -> Result<Self> {
-        let mut conn = Conn::connect(target, password, guard.read_only).await?;
-        let canceller = Arc::new(conn.canceller(target, password).await?);
+        Self::open(&Link::with_tunnel(target, password, None), guard).await
+    }
+
+    pub async fn open(link: &Link, guard: Guard) -> Result<Self> {
+        let mut conn = Conn::connect(link, guard.read_only).await?;
+        let canceller = Arc::new(conn.canceller().await?);
         Ok(Self {
             conn,
-            target: target.clone(),
-            password: password.to_owned(),
             guard,
             pending: None,
             next_token: 1,
@@ -94,7 +94,7 @@ impl Session {
     }
 
     pub fn target(&self) -> &Target {
-        &self.target
+        &self.conn.link.target
     }
 
     pub fn canceller(&self) -> Arc<Canceller> {
@@ -107,7 +107,7 @@ impl Session {
         sql: &str,
         confirmation: Option<&Confirmation>,
     ) -> Result<Execution> {
-        let engine = self.target.engine();
+        let engine = self.target().engine();
         let risk = policy::classify(sql, engine);
         let commits = self.state != TxState::None && policy::commits_implicitly(sql, engine);
         if let Some(question) = self.gate(risk, commits, false, sql, confirmation)? {
@@ -116,9 +116,9 @@ impl Session {
         if self.manual
             && self.state == TxState::None
             && risk != Risk::Read
-            && !policy::controls_transaction(sql)
+            && !policy::controls_transaction(sql, engine)
         {
-            self.conn.run("BEGIN").await?;
+            self.conn.run(begin(engine)).await?;
         }
         let canceller = self.canceller();
         let running = canceller.start();
@@ -150,8 +150,8 @@ impl Session {
         if !needs {
             return Ok(None);
         }
-        let type_name =
-            (self.guard.critical && risk >= Risk::Destructive).then(|| self.target.database_name());
+        let type_name = (self.guard.critical && risk >= Risk::Destructive)
+            .then(|| self.target().database_name());
         // `take`: cada confirmación vale una sola vez y solo para este SQL.
         let pending = self.pending.take();
         match confirmation {
@@ -220,7 +220,7 @@ impl Session {
 
     /// Pregunta al motor, para acertar aunque `BEGIN` o `COMMIT` se escriban a mano.
     pub(crate) async fn probe(&mut self) -> Result<()> {
-        self.state = match self.target.engine() {
+        self.state = match self.target().engine() {
             // Fuera de una transacción, la sentencia es la transacción y las horas coinciden.
             Engine::Postgres => {
                 match self.conn.run("SELECT now() <> statement_timestamp()").await {
@@ -237,6 +237,14 @@ impl Session {
                     Ok(_) => TxState::Open,
                     Err(e) if e.code().as_deref() == Some("42000") => TxState::None,
                     Err(e) => return Err(e),
+                }
+            }
+            Engine::Mssql => {
+                let r = self.conn.run("SELECT XACT_STATE()").await?;
+                match r.rows[0][0].as_deref() {
+                    Some("1") => TxState::Open,
+                    Some("-1") => TxState::Failed,
+                    _ => TxState::None,
                 }
             }
             // BEGIN diferido no toma bloqueos, y falla si ya hay una transacción.
@@ -267,13 +275,12 @@ impl Session {
                 "Confirma o revierte la transacción abierta antes de cambiar de base.".into(),
             ));
         }
-        let mut target = self.target.clone();
-        match &mut target {
-            Target::Postgres(s) | Target::Mysql(s) => s.database = database.to_owned(),
-            Target::Sqlite { .. } => return Ok(()),
+        if self.target().engine() == Engine::Sqlite {
+            return Ok(());
         }
+        let link = self.conn.link.with_database(database);
         let manual = self.manual;
-        let fresh = Self::connect(&target, &self.password, self.guard).await?;
+        let fresh = Self::open(&link, self.guard).await?;
         let old = std::mem::replace(self, fresh);
         self.manual = manual;
         let _ = old.close().await;
@@ -282,12 +289,12 @@ impl Session {
 
     /// Conexión aparte y de solo lectura para el explorador.
     pub async fn catalog(&self) -> Result<crate::catalog::Catalog> {
-        crate::catalog::Catalog::connect(&self.target, &self.password).await
+        crate::catalog::Catalog::connect(&self.conn.link).await
     }
 
     /// Sale de solo lectura hasta desconectar. El perfil guardado no cambia.
     pub async fn allow_writes(&mut self, typed: &str) -> Result<()> {
-        if self.guard.critical && typed != self.target.database_name() {
+        if self.guard.critical && typed != self.target().database_name() {
             return Err(Error::WrongName);
         }
         let guard = Guard {
@@ -295,7 +302,7 @@ impl Session {
             ..self.guard
         };
         // Conexión nueva: la actual se abrió en solo lectura también en el servidor.
-        let fresh = Self::connect(&self.target, &self.password, guard).await?;
+        let fresh = Self::open(&self.conn.link, guard).await?;
         let old = std::mem::replace(self, fresh);
         let _ = old.close().await;
         Ok(())
@@ -303,7 +310,7 @@ impl Session {
 
     /// `None` si no aplica (SQLite es un archivo local).
     pub async fn encrypted(&mut self) -> Result<Option<bool>> {
-        Ok(match self.target.engine() {
+        Ok(match self.target().engine() {
             Engine::Sqlite => None,
             Engine::Postgres => {
                 let r = self
@@ -312,6 +319,11 @@ impl Session {
                     .await?;
                 Some(r.rows.first().and_then(|r| r[0].as_deref()) == Some("t"))
             }
+            // Balam siempre cifra salvo que se pida lo contrario; leerlo exige permisos de más.
+            Engine::Mssql => self
+                .target()
+                .server()
+                .map(|s| s.tls.mode != crate::TlsMode::Disabled),
             Engine::Mysql => {
                 let r = self
                     .conn
@@ -335,5 +347,12 @@ impl Session {
     #[doc(hidden)]
     pub async fn execute_without_policy(&mut self, sql: &str) -> Result<QueryResult> {
         self.conn.run(sql).await
+    }
+}
+
+pub(crate) fn begin(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Mssql => "BEGIN TRANSACTION",
+        _ => "BEGIN",
     }
 }

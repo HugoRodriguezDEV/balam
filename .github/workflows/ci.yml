@@ -38,14 +38,22 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: scripts/tls-servers.sh start "$RUNNER_TEMP/tls"
+      - run: scripts/ssh-server.sh start "$RUNNER_TEMP/ssh"
+      - run: scripts/sqlserver.sh start "$RUNNER_TEMP/tls"
       - name: Pruebas, con un llavero desechable
         run: |
           dbus-run-session -- sh -ec '
             echo -n prueba | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            eval "$(ssh-agent)" && ssh-add -q "$BALAM_TEST_SSH_DIR/plain"
             cargo test --locked --workspace'
         env:
           BALAM_TEST_TLS_DIR: ${{ runner.temp }}/tls
+          BALAM_TEST_SSH_DIR: ${{ runner.temp }}/ssh
+          BALAM_TEST_SSH_AGENT: 1
+          BALAM_TEST_MSSQL_PORT: 51433
           BALAM_TEST_KEYCHAIN: 1
+      - name: Base accesible solo por VPN, que se corta sin avisar
+        run: scripts/vpn-test.sh "$(cargo test --locked -p balam-core --test ssh --no-run 2>&1 | grep -o 'target/[^)]*' | tail -1)"
       - name: Pruebas con MySQL 8.4
         run: |
           docker run -d --name my8 -e MYSQL_USER=balam -e MYSQL_PASSWORD=balam -e MYSQL_DATABASE=balam \

@@ -1,32 +1,90 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
 };
 
 use balam_core::{
-    Canceller, Confirmation, Execution, Guard, QueryResult, Session, Transaction,
+    Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
     export::{self, Format},
     grid::{Applied, Edit, Page, PageRequest, TableRef},
     library::{Entry, Favorite, Library, NewEntry, Outcome},
     profiles::{Environment, Keychain, Profile, Store},
     sharing::{self, Change, SharedProfile},
+    ssh::{Prompt, Prompter},
 };
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 
 type Reply<T> = Result<T, String>;
 type Profiles = Arc<StdMutex<Store>>;
 
 type Shelf = Mutex<Option<Library>>;
+
+/// Preguntas de un servidor SSH que esperan a una persona. Las respuestas no se guardan.
+#[derive(Default)]
+struct Prompts {
+    next: AtomicU64,
+    waiting: StdMutex<HashMap<u64, oneshot::Sender<Option<Vec<String>>>>>,
+}
+
+#[derive(Clone, Serialize)]
+struct Asked {
+    id: u64,
+    prompt: Prompt,
+}
+
+fn prompter(app: &AppHandle) -> Prompter {
+    let app = app.clone();
+    Arc::new(move |prompt| {
+        let prompts = app.state::<Prompts>();
+        let id = prompts.next.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        prompts.waiting.lock().unwrap().insert(id, tx);
+        if app.emit("ssh-prompt", Asked { id, prompt }).is_err() {
+            prompts.waiting.lock().unwrap().remove(&id);
+        }
+        Box::pin(async move { rx.await.ok().flatten() })
+    })
+}
+
+#[tauri::command]
+fn answer_prompt(id: u64, answers: Option<Vec<String>>, prompts: State<'_, Prompts>) {
+    if let Some(tx) = prompts.waiting.lock().unwrap().remove(&id) {
+        let _ = tx.send(answers);
+    }
+}
+
+/// Abre el túnel, si el perfil lo usa, y la sesión. Sin secreto SSH guardado se pregunta.
+async fn open_session(
+    app: &AppHandle,
+    store: &State<'_, Profiles>,
+    profile: &Profile,
+    password: &str,
+    ssh_secret: Option<String>,
+    guard: Guard,
+) -> Reply<Session> {
+    let wanted = profile.clone();
+    let secret = match ssh_secret {
+        Some(s) => Some(s),
+        None => with_store(store, move |s| s.ssh_secret(&wanted))
+            .await
+            .unwrap_or(None),
+    };
+    let link = Link::open(&profile.target, password, secret.as_deref(), &prompter(app))
+        .await
+        .map_err(text)?;
+    Session::open(&link, guard).await.map_err(text)
+}
 
 /// La sesión, su cancelador y el explorador van por separado: una consulta larga
 /// ocupa la sesión, pero se puede cancelar y seguir explorando.
@@ -108,13 +166,21 @@ async fn profiles(store: State<'_, Profiles>) -> Reply<Vec<Profile>> {
 async fn save_profile(
     mut profile: Profile,
     password: Option<String>,
+    ssh_secret: Option<String>,
     store: State<'_, Profiles>,
 ) -> Reply<Saved> {
     if profile.id.is_empty() {
         profile.id = uuid::Uuid::new_v4().to_string();
     }
     with_store(&store, move |s| {
-        let warning = s.save(profile.clone(), password.as_deref())?;
+        let mut warning = s.save(profile.clone(), password.as_deref())?;
+        if let Some(secret) = ssh_secret.filter(|s| !s.is_empty())
+            && let Err(e) = s.set_ssh_secret(&profile.id, &secret)
+        {
+            warning.get_or_insert(format!(
+                "{e}. El secreto SSH no se guardó; Balam lo pedirá cada vez."
+            ));
+        }
         Ok(Saved { profile, warning })
     })
     .await
@@ -168,6 +234,8 @@ async fn find_password(
 async fn connect(
     id: String,
     password: Option<String>,
+    ssh_secret: Option<String>,
+    app: AppHandle,
     window: WebviewWindow,
     store: State<'_, Profiles>,
     current: State<'_, Current>,
@@ -179,9 +247,8 @@ async fn connect(
         Ok(p) => p,
         Err(reason) => return Ok(Connection::NeedsPassword { reason }),
     };
-    let mut session = Session::connect(&profile.target, &password, profile.guard())
-        .await
-        .map_err(text)?;
+    let guard = profile.guard();
+    let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
     let encrypted = session.encrypted().await.map_err(text)?;
     let environment = match profile.environment {
         Environment::Local => "Local",
@@ -200,6 +267,8 @@ async fn connect(
 async fn test_connection(
     profile: Profile,
     password: Option<String>,
+    ssh_secret: Option<String>,
+    app: AppHandle,
     store: State<'_, Profiles>,
 ) -> Reply<Connection> {
     let password = match find_password(&profile, password, &store).await {
@@ -210,9 +279,7 @@ async fn test_connection(
         read_only: true,
         critical: true,
     };
-    let mut session = Session::connect(&profile.target, &password, guard)
-        .await
-        .map_err(text)?;
+    let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
     let encrypted = session.encrypted().await.map_err(text)?;
     let _ = session.close().await;
     Ok(Connection::Connected { encrypted })
@@ -308,6 +375,7 @@ async fn execute(
             .await;
     }
     match result {
+        Err(e @ (balam_core::Error::CancelledWithReset | balam_core::Error::Lost)) => Err(text(e)),
         Err(_) if cancelled => Err("Consulta cancelada.".into()),
         other => other.map_err(text),
     }
@@ -553,6 +621,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Current::default())
+        .manage(Prompts::default())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let path = dir.join("profiles.json");
@@ -569,6 +638,7 @@ fn main() {
             save_profile,
             delete_profile,
             connect,
+            answer_prompt,
             test_connection,
             disconnect,
             databases,
