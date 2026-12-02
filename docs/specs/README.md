@@ -35,18 +35,18 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 1.6d | Redis | 7 | ❌ |
 | 2.1a | Explorar bases, tablas y vistas | 3 | ✅ |
 | 2.1b | Explorar procedimientos y funciones | 3 | ✅ |
-| 2.2a | Diagrama entidad-relación | 5 | ❌ |
-| 2.2b | Crear y modificar tablas, columnas, tipos y relaciones | 5 | ❌ |
+| 2.2a | Diagrama entidad-relación | 5 | ✅ |
+| 2.2b | Crear y modificar tablas, columnas, tipos y relaciones | 5 | ✅ |
 | 2.3a | Cuadrícula: ver, filtrar y ordenar | 3 | ✅ |
 | 2.3b | Cuadrícula: insertar, actualizar y eliminar | 3 | ✅ |
-| 2.4a | Llaves primarias y foráneas | 5 | ❌ |
-| 2.4b | Índices | 5 | ❌ |
+| 2.4a | Llaves primarias y foráneas | 5 | ✅ |
+| 2.4b | Índices | 5 | ✅ |
 | 3.1a | Resaltado de sintaxis | 3 | ✅ |
 | 3.1b | Autocompletado de tablas, columnas y palabras clave | 3 | ✅ |
 | 3.1c | Formateo automático | 3 | ✅ |
 | 3.2a | Historial separado por entorno | 3 | ✅ |
 | 3.2b | Consultas favoritas | 3 | ✅ |
-| 3.3 | Plan de ejecución (Explain) | 5 | ❌ |
+| 3.3 | Plan de ejecución (Explain) | 5 | ✅ |
 | 3.4 | Transacciones manuales | 3 | ✅ |
 | 4.1a | Comparar estructura | 6 | ❌ |
 | 4.1b | Comparar datos | 6 | ❌ |

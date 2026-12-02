@@ -16,18 +16,21 @@ import { ExportDialog } from './ExportDialog'
 import { formatSql } from './format'
 import { Grid } from './Grid'
 import { FavoritesDialog, HistoryDialog } from './Library'
+import { PlanView } from './PlanView'
 import { Profiles } from './Profiles'
 import { Results } from './Results'
 import { SettingsButton } from './Settings'
 import { Splitter } from './Splitter'
+import { Structure } from './Structure'
 
 const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, mssql: MSSQL, sqlite: SQLite }
 const RUN_KEY = navigator.platform.startsWith('Mac') ? '⌘ ↵' : 'Ctrl ↵'
 const QUERY = 'query'
+const STRUCTURE = 'structure'
 const NO_TX: api.Transaction = { state: 'none', seconds: 0, manual: false }
 const tabId = (t: api.Table) => `${t.schema}.${t.name}`
 
-type Asked = api.Question & { answer: (c: api.Confirmation | null) => void }
+type Asked = api.Question & { title?: string; answer: (c: api.Confirmation | null) => void }
 const QUESTIONS: Record<api.Risk, string> = {
   read: 'Confirmar',
   write: 'Esto escribe datos',
@@ -49,6 +52,8 @@ export function App() {
   const [dirty, setDirty] = useState<string[]>([])
   const [code, setCode] = useState('')
   const [result, setResult] = useState<api.QueryResult | null>(null)
+  const [plan, setPlan] = useState<api.Plan | null>(null)
+  const [structure, setStructure] = useState<{ id: string } | 'all' | null>(null)
   const [ran, setRan] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [tx, setTx] = useState(NO_TX)
@@ -80,7 +85,7 @@ export function App() {
     }
   }
 
-  const ask = (question: api.Question) =>
+  const ask = (question: api.Question & { title?: string }) =>
     new Promise<api.Confirmation | null>((resolve) =>
       setAsked({ ...question, answer: (c) => { setAsked(null); resolve(c) } }),
     )
@@ -102,6 +107,7 @@ export function App() {
 
   function closeTabs() {
     setOpen([])
+    setStructure(null)
     setDirty([])
     setTab(QUERY)
   }
@@ -113,6 +119,7 @@ export function App() {
       setColumns([])
       closeTabs()
       setResult(null)
+      setPlan(null)
       setTx(NO_TX)
       await api.disconnect()
     })
@@ -135,16 +142,44 @@ export function App() {
         }
         if (answer.status === 'done') {
           setResult(answer)
+          setPlan(null)
           setRan(code)
         }
       } catch (e) {
         setResult(null)
+        setPlan(null)
         throw e
       } finally {
         setElapsed(performance.now() - start)
         await updateTx()
       }
     })
+
+  const explain = (actual: boolean) =>
+    attempt(async () => {
+      const state = view.current?.state
+      const range = state?.selection.main
+      const sql = range && !range.empty ? state.sliceDoc(range.from, range.to) : code
+      try {
+        let answer = await api.explain(sql, actual, null)
+        if (answer.status === 'needs-confirmation') {
+          const confirmation = await ask({ ...answer, title: 'El plan real sí ejecuta la consulta' })
+          if (!confirmation) return
+          answer = await api.explain(sql, actual, confirmation)
+        }
+        if (answer.status === 'done') setPlan(answer)
+      } catch (e) {
+        setPlan(null)
+        throw e
+      } finally {
+        await updateTx()
+      }
+    })
+
+  function openStructure(table?: api.TableRef) {
+    setStructure(table ? { id: tabId({ ...table, view: false }) } : 'all')
+    setTab(STRUCTURE)
+  }
 
   const cancel = () => api.cancel().catch((e) => setError(String(e)))
   const end = (action: () => Promise<void>, text: string) =>
@@ -283,6 +318,7 @@ export function App() {
         onRefresh={() => attempt(loadTables)}
         onDatabase={switchDatabase}
         onOpen={openTable}
+        onStructure={() => openStructure()}
         onText={addText}
         onError={(e) => setError(String(e))}
       />
@@ -304,13 +340,15 @@ export function App() {
           panelId="work-panel"
           active={tab}
           onSelect={setTab}
-          tabs={[{ id: QUERY, label: 'Consulta' }, ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
+          tabs={[{ id: QUERY, label: 'Consulta' }, ...(structure ? [{ id: STRUCTURE, label: dirty.includes(STRUCTURE) ? 'Estructura •' : 'Estructura' }] : []), ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
         />
         {tab !== QUERY && error && <pre className="error" role="alert">{error}</pre>}
         <div id="work-panel" role="tabpanel" className="panel">
           <div className="query" hidden={tab !== QUERY} style={{ gridTemplateRows: `auto ${editor}% 1px minmax(0, 1fr)` }}>
             <div className="grid-bar">
               <button onClick={formatCode} disabled={!code.trim()} title="Mayús + Alt + F"><Icon name="format" />Dar formato</button>
+              <button onClick={() => explain(false)} disabled={busy || !code.trim()} title="Plan estimado: no ejecuta la consulta"><Icon name="explain" />Explicar</button>
+              {engine !== 'sqlite' && <button onClick={() => explain(true)} disabled={busy || !code.trim()} title="Ejecuta la consulta y mide cada paso">Plan real</button>}
               <button onClick={() => setPanel('history')}><Icon name="history" />Historial</button>
               <button onClick={() => setPanel('favorites')}><Icon name="favorite" />Favoritos</button>
               <span className="push" />
@@ -350,10 +388,33 @@ export function App() {
             />
             <section className="results" aria-label="Resultados" aria-busy={busy} tabIndex={0}>
               {error && <pre className="error" role="alert">{error}</pre>}
-              {result && <Results result={result} />}
-              {!result && !error && <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd></p>}
+              {plan ? <PlanView plan={plan} /> : result && <Results result={result} />}
+              {!result && !plan && !error && <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd></p>}
             </section>
           </div>
+          {structure && (
+            <Structure
+              profile={profile}
+              hidden={tab !== STRUCTURE}
+              busy={busy}
+              readOnly={readOnly}
+              focus={structure === 'all' ? null : structure}
+              attempt={attempt}
+              ask={ask}
+              onDirty={(d) => setDirty((all) => [...all.filter((x) => x !== STRUCTURE), ...(d ? [STRUCTURE] : [])])}
+              onApplied={async () => { await loadTables(); await updateTx() }}
+              onToast={(text) => setToast({ kind: 'success', text })}
+              onClose={() => {
+                const close = () => {
+                  setStructure(null)
+                  setDirty((all) => all.filter((x) => x !== STRUCTURE))
+                  setTab(QUERY)
+                }
+                if (dirty.includes(STRUCTURE)) setLeaving(() => close)
+                else close()
+              }}
+            />
+          )}
           {open.map((t) => {
             const id = tabId(t)
             return (
@@ -367,6 +428,7 @@ export function App() {
                 onDirty={(d) => setDirty((all) => (d ? [...all.filter((x) => x !== id), id] : all.filter((x) => x !== id)))}
                 onChanged={updateTx}
                 onExport={setExporting}
+                onStructure={() => openStructure(t)}
                 onClose={() => {
                   const close = () => {
                     setOpen((all) => all.filter((x) => tabId(x) !== id))
@@ -425,7 +487,7 @@ export function App() {
 
       <ConfirmDialog
         open={!!asked}
-        title={asked?.commits ? 'Esto confirmará la transacción abierta' : asked ? QUESTIONS[asked.risk] : ''}
+        title={asked?.title ?? (asked?.commits ? 'Esto confirmará la transacción abierta' : asked ? QUESTIONS[asked.risk] : '')}
         env={profile.environment}
         target={where}
         sql={asked?.sql ?? ''}
@@ -446,7 +508,7 @@ export function App() {
         onConfirm={unlock}
       />
       <Dialog open={!!leaving} title="Hay cambios sin guardar" onClose={() => setLeaving(null)}>
-        {dirty.length > 0 && <p>Cambios sin aplicar en: {dirty.join(', ')}. Se perderán.</p>}
+        {dirty.length > 0 && <p>Cambios sin aplicar en: {dirty.map((d) => (d === STRUCTURE ? 'Estructura' : d)).join(', ')}. Se perderán.</p>}
         {tx.state !== 'none' && <p>Hay una transacción abierta. Si sales sin confirmarla, se revierte.</p>}
         <footer>
           <button data-initial-focus onClick={() => setLeaving(null)}>Quedarme</button>

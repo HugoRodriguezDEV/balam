@@ -21,6 +21,9 @@
 - **Cuadrícula editable**: filtra y ordena en el servidor; los cambios se revisan como SQL y se aplican todos o ninguno. Si otra persona cambió la fila, no la pisa.
 - **Editor SQL** con autocompletado de tablas, columnas y alias, formato, historial por entorno y favoritos. `Ctrl/Cmd + Enter` ejecuta, `Esc` cancela.
 - **Transacciones** automáticas o manuales, con aviso de la que sigue abierta.
+- **Diagrama entidad-relación** con búsqueda, posiciones guardadas y exportación a SVG y PNG. La lista equivalente se usa con teclado.
+- **Diseña tablas**, llaves e índices sin escribir SQL: los cambios se acumulan, se revisan como SQL con sus riesgos y se aplican juntos. MySQL no puede deshacerlos y Balam lo avisa antes.
+- **Plan de ejecución** en árbol: resalta el paso más costoso y los recorridos completos. El plan real avisa que ejecuta la consulta.
 - **Exporta** a CSV y JSON sin cargar el resultado en memoria.
 
 ## Tus datos
@@ -33,7 +36,7 @@ Balam no tiene servidor, cuentas ni telemetría. Solo se conecta a las bases que
 | Contraseñas, también las de SSH | Llavero del sistema, servicio `balam`. Sin llavero, Balam las pide cada vez |
 | Historial (90 días por omisión) y favoritos | `library.db`, en la misma carpeta. Incluye el SQL tal como lo escribes; se puede borrar, limitar o desactivar por perfil |
 | Huellas de servidores SSH que aceptas | `~/.ssh/known_hosts`, el mismo de `ssh` |
-| Paleta elegida | Almacenamiento local de la ventana |
+| Paleta elegida y posición de las tablas en los diagramas | Almacenamiento local de la ventana |
 
 Balam no escribe logs ni resultados en disco, salvo lo que exportas. Las sentencias que fijan contraseñas no entran al historial. Para borrar todo, elimina cada perfil desde Balam (eso quita también su contraseña) y después borra la carpeta. Los archivos de equipo incluyen nombres de servidores: guárdalos en un lugar privado.
 

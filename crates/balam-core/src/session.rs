@@ -113,13 +113,7 @@ impl Session {
         if let Some(question) = self.gate(risk, commits, false, sql, confirmation)? {
             return Ok(question);
         }
-        if self.manual
-            && self.state == TxState::None
-            && risk != Risk::Read
-            && !policy::controls_transaction(sql, engine)
-        {
-            self.conn.run(begin(engine)).await?;
-        }
+        self.begin_if_manual(sql, risk).await?;
         let canceller = self.canceller();
         let running = canceller.start();
         let result = self.conn.run(sql).await;
@@ -129,6 +123,19 @@ impl Session {
         let result = result?;
         probed?;
         Ok(Execution::Done(result))
+    }
+
+    /// En modo manual, la primera escritura abre la transacción.
+    pub(crate) async fn begin_if_manual(&mut self, sql: &str, risk: Risk) -> Result<()> {
+        let engine = self.target().engine();
+        if self.manual
+            && self.state == TxState::None
+            && risk != Risk::Read
+            && !policy::controls_transaction(sql, engine)
+        {
+            self.conn.run(begin(engine)).await?;
+        }
+        Ok(())
     }
 
     /// Solo lectura y confirmaciones. `None`: se puede ejecutar.

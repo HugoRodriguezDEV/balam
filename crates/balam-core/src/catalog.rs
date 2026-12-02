@@ -89,7 +89,11 @@ impl Catalog {
         })
     }
 
-    async fn rows(&mut self, sql: &str) -> Result<Rows> {
+    pub(crate) fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    pub(crate) async fn rows(&mut self, sql: &str) -> Result<Rows> {
         match self.conn.fetch(sql, usize::MAX).await {
             // El servidor pudo cerrar esta conexión por inactividad. Solo hace lecturas, así que
             // abrir otra y repetir es seguro; la conexión del usuario nunca hace esto.

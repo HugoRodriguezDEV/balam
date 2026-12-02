@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 futures-util = "0.3"
 keyring = "4"
+roxmltree = "0.21.2"
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true

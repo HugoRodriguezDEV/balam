@@ -13,10 +13,13 @@ use std::{
 use balam_core::{
     Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
+    ddl::{self, Change as SchemaChange, DdlPlan, SchemaApplied},
+    explain::Explained,
     export::{self, Format},
     grid::{Applied, Edit, Page, PageRequest, TableRef},
     library::{Entry, Favorite, Library, NewEntry, Outcome},
     profiles::{Environment, Keychain, Profile, Store},
+    schema::{ForeignKey, TableSchema},
     sharing::{self, Change, SharedProfile},
     ssh::{Prompt, Prompter},
 };
@@ -479,6 +482,79 @@ async fn export_data(
     Ok(Some(rows))
 }
 
+#[tauri::command]
+async fn schema(current: State<'_, Current>) -> Reply<Vec<TableSchema>> {
+    catalog!(current, c => c.schema(None))
+}
+
+#[tauri::command]
+fn preview_schema(model: Vec<TableSchema>, changes: Vec<SchemaChange>) -> Vec<TableSchema> {
+    ddl::preview(model, &changes)
+}
+
+#[derive(Serialize)]
+struct PlannedSchema {
+    #[serde(flatten)]
+    plan: DdlPlan,
+    sql: String,
+}
+
+#[tauri::command]
+async fn plan_schema(
+    changes: Vec<SchemaChange>,
+    current: State<'_, Current>,
+) -> Reply<PlannedSchema> {
+    let plan = session!(current, s => s.plan_schema(&changes).await)?;
+    let sql = plan.sql();
+    Ok(PlannedSchema { plan, sql })
+}
+
+#[tauri::command]
+async fn apply_schema(
+    changes: Vec<SchemaChange>,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<SchemaApplied> {
+    session!(current, s => s.apply_schema(&changes, confirmation.as_ref()).await)
+}
+
+#[tauri::command]
+async fn violations(
+    table: TableRef,
+    key: ForeignKey,
+    current: State<'_, Current>,
+) -> Reply<QueryResult> {
+    session!(current, s => s.violations(&table, &key).await)
+}
+
+#[tauri::command]
+async fn explain(
+    sql: String,
+    actual: bool,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Explained> {
+    session!(current, s => s.explain(&sql, actual, confirmation.as_ref()).await)
+}
+
+/// Guarda el diagrama donde elija el usuario. Los bytes llegan tal cual, sin pasar por JSON.
+#[tauri::command]
+async fn save_diagram(request: tauri::ipc::Request<'_>, app: AppHandle) -> Reply<bool> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Falta el diagrama".into());
+    };
+    let name = if bytes.starts_with(b"\x89PNG") {
+        "diagrama.png"
+    } else {
+        "diagrama.svg"
+    };
+    let Some(path) = save_dialog(app, name.into()).await? else {
+        return Ok(false);
+    };
+    std::fs::write(path, bytes).map_err(text)?;
+    Ok(true)
+}
+
 #[derive(Serialize)]
 struct History {
     entries: Vec<Entry>,
@@ -657,6 +733,13 @@ fn main() {
             page,
             apply_edits,
             export_data,
+            schema,
+            preview_schema,
+            plan_schema,
+            apply_schema,
+            violations,
+            explain,
+            save_diagram,
             history,
             set_history_days,
             forget_history,
