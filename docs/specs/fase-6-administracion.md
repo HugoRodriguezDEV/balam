@@ -1,6 +1,6 @@
 # Fase 6 — Administración, mantenimiento y migración
 
-**Cubre:** 4.1a, 4.1b, 4.1c, 4.2b, 4.2c, 4.2d, 4.3a, 4.3b, 4.3c, 4.3d, 4.4a, 4.4b, 4.5
+**Cubre:** 4.1a, 4.1b, 4.1c, 4.2b, 4.2c, 4.2d, 4.3a, 4.3b, 4.3c, 4.3d, 4.4a, 4.4b, 4.4c, 4.5
 
 Es la fase más grande. Se entrega en cuatro partes, cada una útil por sí sola:
 **6.1** respaldo, formatos y entre entornos · **6.2** monitoreo · **6.3** comparación y migración · **6.4** tareas y permisos.
@@ -92,6 +92,13 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 - [ ] Si falta la extensión o el servicio, explica qué activar; no lo instala por su cuenta.
 - [ ] Muestra la zona horaria y las próximas cinco ejecuciones.
 
+**4.4c Llamar Edge Functions con horario (PostgreSQL)**
+- [ ] Un asistente crea la tarea de `pg_cron` que llama por HTTP a la función con `pg_net`, y muestra antes el SQL exacto.
+- [ ] La llave de la función se guarda en Supabase Vault y la tarea solo la menciona por nombre. Sin Vault, se explica que quedaría legible para quien pueda ver las tareas y se exige una confirmación aparte.
+- [ ] La llave no aparece en la vista previa, el historial ni los logs de Balam.
+- [ ] Muestra la respuesta de las últimas llamadas mientras `pg_net` la conserve.
+- [ ] Si falta `pg_cron` o `pg_net`, explica qué activar; no lo instala por su cuenta.
+
 **4.4b Respaldos automáticos**
 - [ ] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.
 - [ ] La app lo registra en el programador del sistema, así que corre con Balam cerrado.
@@ -126,7 +133,7 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 | `pg_dump` más antiguo que el servidor | Comprobar versión y detenerse con instrucciones |
 
 ## Preguntas abiertas
-- **Bloquea 6.4 (usuario):** ¿los servidores permiten `pg_cron` o Events?
+- No bloquea (usuario): ¿los servidores permiten `pg_cron` o Events? Se prueba en contenedores; donde falten, Balam explica qué activar.
 - No bloquea (ingeniería): ¿incluir las herramientas de respaldo o pedir que se instalen?
 
 ## Éxito

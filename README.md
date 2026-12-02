@@ -42,7 +42,7 @@ Balam no escribe logs ni resultados en disco, salvo lo que exportas. Las sentenc
 
 ## Lo que sigue
 
-El plan está dividido en siete fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
+El plan está dividido en ocho fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
 
 ## Desarrollo
 
