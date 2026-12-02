@@ -15,7 +15,9 @@ use tokio::{
 };
 
 use crate::{
-    Engine, Error, Link, Result, Server, TlsMode,
+    Confirmation, Engine, Error, Execution, Guard, Link, Result, Risk, Server, Session, Target,
+    TlsMode, TxState,
+    catalog::{literal, quote},
     conn::{client_identity, file},
     export::Output,
     grid::TableRef,
@@ -388,6 +390,210 @@ pub async fn load(link: &Link, path: &Path, tools: Option<&Path>) -> Result<()> 
     }
     sent?;
     Ok(())
+}
+
+impl Session {
+    /// Respalda en un archivo nuevo. Nunca reemplaza otro respaldo a medias.
+    pub async fn backup(&mut self, options: &Options, path: &Path) -> Result<u64> {
+        let link = self.conn.link.clone();
+        if link.target.engine() == Engine::Mssql {
+            return Err(other("SQL Server guarda sus copias en el servidor."));
+        }
+        if link.target.engine() != Engine::Sqlite {
+            let version = self.conn.run("SELECT VERSION()").await?.rows;
+            let version = version[0][0].clone().unwrap_or_default();
+            return dump(&link, options, &version, path).await;
+        }
+        if options.content != Content::All || !options.tables.is_empty() {
+            return Err(other("En SQLite, el respaldo copia la base completa."));
+        }
+        // `VACUUM INTO` exige que el archivo no exista o esté vacío.
+        let (output, file) = Output::create(path)?;
+        drop(file);
+        let temp = output
+            .temp()
+            .to_str()
+            .ok_or_else(|| other("La ruta no es válida."))?;
+        let target = literal(temp, Engine::Sqlite);
+        self.conn.run(&format!("VACUUM INTO {target}")).await?;
+        check(temp).await?;
+        let size = std::fs::metadata(temp)?.len();
+        output.commit(path)?;
+        Ok(size)
+    }
+
+    /// Restaura en la base actual, que debe estar vacía. Siempre pregunta antes.
+    /// Devuelve la pregunta, o nada si ya restauró.
+    pub async fn restore(
+        &mut self,
+        path: &Path,
+        tools: Option<&Path>,
+        confirmation: Option<&Confirmation>,
+    ) -> Result<Option<Execution>> {
+        if !matches!(self.target().engine(), Engine::Postgres | Engine::Mysql) {
+            return Err(other("Este motor no restaura dentro de una base abierta."));
+        }
+        if self.transaction().state != TxState::None {
+            return Err(other("Termina la transacción abierta antes de restaurar."));
+        }
+        let mut catalog = self.catalog().await?;
+        let tables = catalog.tables().await;
+        let _ = catalog.close().await;
+        if !tables?.is_empty() {
+            return Err(other(
+                "La base no está vacía. Crea una base nueva, restaura ahí y compárala antes de usarla.",
+            ));
+        }
+        let sql = format!(
+            "-- Restaurar {}\n-- en {}",
+            path.display(),
+            self.target().database_name()
+        );
+        if let Some(q) = self.gate(Risk::Destructive, false, true, &sql, confirmation)? {
+            return Ok(Some(q));
+        }
+        load(&self.conn.link.clone(), path, tools).await?;
+        Ok(None)
+    }
+}
+
+impl Session {
+    fn only_mssql(&self) -> Result<()> {
+        match self.target().engine() {
+            Engine::Mssql => Ok(()),
+            _ => Err(other("Esto es solo para SQL Server.")),
+        }
+    }
+
+    /// SQL Server escribe la copia en el disco **del servidor**. Devuelve su ruta allá.
+    /// No altera la cadena de respaldos del administrador (`COPY_ONLY`) y la comprueba al final.
+    pub async fn backup_on_server(&mut self, name: &str) -> Result<String> {
+        self.only_mssql()?;
+        let valid = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if name.is_empty() || name.starts_with('.') || !name.chars().all(valid) {
+            return Err(other(
+                "El nombre solo admite letras, números, guiones y puntos.",
+            ));
+        }
+        let rows = self
+            .conn
+            .run("SELECT CONVERT(nvarchar(1000), SERVERPROPERTY('InstanceDefaultBackupPath'))")
+            .await?
+            .rows;
+        let dir = rows[0][0]
+            .clone()
+            .ok_or_else(|| other("El servidor no dice cuál es su carpeta de respaldos."))?;
+        let slash = if dir.contains('\\') { '\\' } else { '/' };
+        let path = format!("{}{slash}{name}", dir.trim_end_matches(['\\', '/']));
+        let disk = literal(&path, Engine::Mssql);
+        let exists = format!("SELECT file_exists FROM sys.dm_os_file_exists({disk})");
+        if self.conn.run(&exists).await?.rows[0][0].as_deref() != Some("0") {
+            return Err(other(format!("Ya existe {path} en el servidor.")));
+        }
+        let database = quote(&self.target().database_name(), Engine::Mssql);
+        let canceller = self.canceller();
+        let running = canceller.start();
+        let mut result = self
+            .conn
+            .run(&format!(
+                "BACKUP DATABASE {database} TO DISK = {disk} WITH COPY_ONLY, CHECKSUM, NOINIT"
+            ))
+            .await;
+        if result.is_ok() {
+            result = self
+                .conn
+                .run(&format!(
+                    "RESTORE VERIFYONLY FROM DISK = {disk} WITH CHECKSUM"
+                ))
+                .await;
+        }
+        drop(running);
+        result?;
+        Ok(path)
+    }
+
+    /// Restaura una copia del servidor como una base **nueva**: nunca reemplaza otra.
+    pub async fn restore_on_server(
+        &mut self,
+        path: &str,
+        database: &str,
+        confirmation: Option<&Confirmation>,
+    ) -> Result<Option<Execution>> {
+        self.only_mssql()?;
+        let e = Engine::Mssql;
+        let valid = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+        if database.is_empty() || !database.chars().all(valid) {
+            return Err(other(
+                "El nombre de la base nueva solo admite letras, números y guiones.",
+            ));
+        }
+        if self.transaction().state != TxState::None {
+            return Err(other("Termina la transacción abierta antes de restaurar."));
+        }
+        let exists = format!("SELECT DB_ID({})", literal(database, e));
+        if self.conn.run(&exists).await?.rows[0][0].is_some() {
+            return Err(other(format!(
+                "Ya existe la base {database}. Elige otro nombre."
+            )));
+        }
+        let disk = literal(path, e);
+        let files = self
+            .conn
+            .run(&format!("RESTORE FILELISTONLY FROM DISK = {disk}"))
+            .await?;
+        let dirs = self
+            .conn
+            .run("SELECT CONVERT(nvarchar(1000), SERVERPROPERTY('InstanceDefaultDataPath')), CONVERT(nvarchar(1000), SERVERPROPERTY('InstanceDefaultLogPath'))")
+            .await?
+            .rows;
+        let mut moves = Vec::new();
+        for (i, f) in files.rows.iter().enumerate() {
+            let (logical, kind) = (
+                f[0].clone().unwrap_or_default(),
+                f[2].clone().unwrap_or_default(),
+            );
+            let log = kind == "L";
+            let dir = dirs[0][usize::from(log)].clone().unwrap_or_default();
+            let extension = if log { "ldf" } else { "mdf" };
+            moves.push(format!(
+                "MOVE {} TO {}",
+                literal(&logical, e),
+                literal(&format!("{dir}{database}_{i}.{extension}"), e)
+            ));
+        }
+        let sql = format!(
+            "RESTORE DATABASE {} FROM DISK = {disk} WITH {}, CHECKSUM",
+            quote(database, e),
+            moves.join(", ")
+        );
+        if let Some(q) = self.gate(Risk::Destructive, false, true, &sql, confirmation)? {
+            return Ok(Some(q));
+        }
+        let canceller = self.canceller();
+        let running = canceller.start();
+        let result = self.conn.run(&sql).await;
+        drop(running);
+        result?;
+        Ok(None)
+    }
+}
+
+/// Un respaldo de SQLite solo vale si el motor lo lee entero.
+async fn check(path: &str) -> Result<()> {
+    let target = Target::Sqlite { path: path.into() };
+    let guard = Guard {
+        read_only: true,
+        critical: false,
+    };
+    let mut copy = Session::connect(&target, "", guard).await?;
+    let found = copy.conn.run("PRAGMA integrity_check").await;
+    let _ = copy.close().await;
+    match found?.rows.first().and_then(|r| r[0].as_deref()) {
+        Some("ok") => Ok(()),
+        _ => Err(other(
+            "La copia no pasó la comprobación de integridad y se descartó.",
+        )),
+    }
 }
 
 #[cfg(test)]

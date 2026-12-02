@@ -40,6 +40,11 @@ jobs:
       - run: scripts/tls-servers.sh start "$RUNNER_TEMP/tls"
       - run: scripts/ssh-server.sh start "$RUNNER_TEMP/ssh"
       - run: scripts/sqlserver.sh start "$RUNNER_TEMP/tls"
+      - name: Herramientas de respaldo, y permiso para crear bases de prueba
+        run: |
+          scripts/db-tools.sh "$RUNNER_TEMP/tools"
+          scripts/db-tools.sh "$RUNNER_TEMP/tools8" postgres:17 mysql:8.4
+          docker run --rm --network host mariadb:11 mariadb -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%'"
       - name: Pruebas, con un llavero desechable
         run: |
           dbus-run-session -- sh -ec '
@@ -51,17 +56,21 @@ jobs:
           BALAM_TEST_SSH_DIR: ${{ runner.temp }}/ssh
           BALAM_TEST_SSH_AGENT: 1
           BALAM_TEST_MSSQL_PORT: 51433
+          BALAM_TEST_TOOLS: ${{ runner.temp }}/tools
           BALAM_TEST_KEYCHAIN: 1
       - name: Base accesible solo por VPN, que se corta sin avisar
         run: scripts/vpn-test.sh "$(cargo test --locked -p balam-core --test ssh --no-run 2>&1 | grep -o 'target/[^)]*' | tail -1)"
       - name: Pruebas con MySQL 8.4
         run: |
           docker run -d --name my8 -e MYSQL_USER=balam -e MYSQL_PASSWORD=balam -e MYSQL_DATABASE=balam \
-            -e MYSQL_RANDOM_ROOT_PASSWORD=1 -p 127.0.0.1:3308:3306 mysql:8.4 --log-bin-trust-function-creators=1
+            -e MYSQL_ROOT_PASSWORD=balam -p 127.0.0.1:3308:3306 mysql:8.4 --log-bin-trust-function-creators=1
           # Por TCP: durante la preparación el servidor solo escucha en el socket.
           for _ in $(seq 60); do docker exec my8 mysql -h127.0.0.1 -ubalam -pbalam -e 'select 1' balam >/dev/null 2>&1 && break; sleep 2; done
-          cargo test --locked -p balam-core --test daily --test engines --test structure
-        env: { BALAM_TEST_MYSQL_PORT: 3308 }
+          docker exec my8 mysql -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%'"
+          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup
+        env:
+          BALAM_TEST_MYSQL_PORT: 3308
+          BALAM_TEST_TOOLS: ${{ runner.temp }}/tools8
       - run: cargo build --locked -p balam --features tauri/custom-protocol
       - run: xvfb-run dbus-run-session scripts/check-network.sh target/debug/balam
       - run: scripts/check-paths.sh target/debug/balam

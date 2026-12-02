@@ -181,6 +181,10 @@ impl Output {
         Ok((Self { temp, done: false }, std::io::BufWriter::new(file)))
     }
 
+    pub fn temp(&self) -> &Path {
+        &self.temp
+    }
+
     pub fn commit(mut self, path: &Path) -> Result<()> {
         fs::rename(&self.temp, path)?;
         self.done = true;
