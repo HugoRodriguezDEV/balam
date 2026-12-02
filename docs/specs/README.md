@@ -33,30 +33,30 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 1.6b | SQL Server | 4 | ❌ |
 | 1.6c | MongoDB | 7 | ❌ |
 | 1.6d | Redis | 7 | ❌ |
-| 2.1a | Explorar bases, tablas y vistas | 3 | 🟡 sin bases |
-| 2.1b | Explorar procedimientos y funciones | 3 | ❌ |
+| 2.1a | Explorar bases, tablas y vistas | 3 | ✅ |
+| 2.1b | Explorar procedimientos y funciones | 3 | ✅ |
 | 2.2a | Diagrama entidad-relación | 5 | ❌ |
 | 2.2b | Crear y modificar tablas, columnas, tipos y relaciones | 5 | ❌ |
-| 2.3a | Cuadrícula: ver, filtrar y ordenar | 3 | 🟡 solo ver |
-| 2.3b | Cuadrícula: insertar, actualizar y eliminar | 3 | ❌ |
+| 2.3a | Cuadrícula: ver, filtrar y ordenar | 3 | ✅ |
+| 2.3b | Cuadrícula: insertar, actualizar y eliminar | 3 | ✅ |
 | 2.4a | Llaves primarias y foráneas | 5 | ❌ |
 | 2.4b | Índices | 5 | ❌ |
 | 3.1a | Resaltado de sintaxis | 3 | ✅ |
-| 3.1b | Autocompletado de tablas, columnas y palabras clave | 3 | 🟡 sin columnas |
-| 3.1c | Formateo automático | 3 | ❌ |
-| 3.2a | Historial separado por entorno | 3 | ❌ |
-| 3.2b | Consultas favoritas | 3 | ❌ |
+| 3.1b | Autocompletado de tablas, columnas y palabras clave | 3 | ✅ |
+| 3.1c | Formateo automático | 3 | ✅ |
+| 3.2a | Historial separado por entorno | 3 | ✅ |
+| 3.2b | Consultas favoritas | 3 | ✅ |
 | 3.3 | Plan de ejecución (Explain) | 5 | ❌ |
-| 3.4 | Transacciones manuales | 3 | 🟡 solo escribiendo SQL |
+| 3.4 | Transacciones manuales | 3 | ✅ |
 | 4.1a | Comparar estructura | 6 | ❌ |
 | 4.1b | Comparar datos | 6 | ❌ |
 | 4.1c | Generar scripts de migración | 6 | ❌ |
-| 4.2a | Exportar resultados a CSV y JSON | 3 | ❌ |
+| 4.2a | Exportar resultados a CSV y JSON | 3 | ✅ |
 | 4.2b | Exportar e importar SQL, CSV, JSON y Excel | 6 | ❌ |
 | 4.2c | Respaldar y restaurar estructura o datos | 6 | ❌ |
 | 4.2d | Mover datos entre entornos | 6 | ❌ |
 | 4.3a | Ver conexiones y consultas activas | 6 | ❌ |
-| 4.3b | Cancelar consultas | 3 | ❌ |
+| 4.3b | Cancelar consultas | 3 | ✅ propias; las de otras sesiones, fase 6 |
 | 4.3c | Ver uso de memoria | 6 | ❌ |
 | 4.3d | Ver bloqueos (locks) | 6 | ❌ |
 | 4.4a | Tareas programadas en el servidor | 6 | ❌ |

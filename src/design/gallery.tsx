@@ -38,7 +38,7 @@ function Preview({ id, name }: { id: string; name: string }) {
       <pre>
         <b>select</b> nombre, saldo{'\n'}<b>from</b> clientes{'\n'}<b>where</b> ciudad = <i>'Mérida'</i> <b>limit</b> <u>50</u>
       </pre>
-      <Results result={{ columns: ['id', 'nombre'], rows: [['1', 'Ana'], ['2', null]], rows_affected: 0, truncated: false }} />
+      <Results result={{ columns: ['id', 'nombre'], rows: [['1', 'Ana'], ['2', null]], kinds: [], rows_affected: 0, truncated: false }} />
       <p>{(Object.keys(ENVIRONMENTS) as Environment[]).map((e) => <EnvBadge key={e} env={e} />)}</p>
       <p className="error">La tabla no existe</p>
     </article>
@@ -129,9 +129,9 @@ function Gallery() {
 
       <h2>Resultados: con datos, cargando, vacío y error</h2>
       <div className="states">
-        <div className="results"><Results result={{ columns: ['id', 'nombre', 'correo'], rows, rows_affected: 0, truncated: false }} /></div>
-        <div className="results" aria-busy="true"><Results result={{ columns: ['id', 'nombre', 'correo'], rows, rows_affected: 0, truncated: false }} /></div>
-        <div className="results"><Results result={{ columns: [], rows: [], rows_affected: 0, truncated: false }} /></div>
+        <div className="results"><Results result={{ columns: ['id', 'nombre', 'correo'], rows, kinds: [], rows_affected: 0, truncated: false }} /></div>
+        <div className="results" aria-busy="true"><Results result={{ columns: ['id', 'nombre', 'correo'], rows, kinds: [], rows_affected: 0, truncated: false }} /></div>
+        <div className="results"><Results result={{ columns: [], rows: [], kinds: [], rows_affected: 0, truncated: false }} /></div>
         <div className="results"><pre className="error">relation "no_existe" does not exist</pre></div>
       </div>
 

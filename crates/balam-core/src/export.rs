@@ -26,14 +26,18 @@ pub enum Format {
 }
 
 pub(crate) struct Writer<'a> {
-    out: &'a mut dyn Write,
+    out: &'a mut (dyn Write + Send),
     format: Format,
     names: Vec<String>,
     pub rows: u64,
 }
 
 impl<'a> Writer<'a> {
-    pub fn new(out: &'a mut dyn Write, format: Format, columns: &[String]) -> Result<Self> {
+    pub fn new(
+        out: &'a mut (dyn Write + Send),
+        format: Format,
+        columns: &[String],
+    ) -> Result<Self> {
         let mut w = Self {
             out,
             format,
@@ -246,7 +250,7 @@ async fn write_query(conn: &mut Conn, sql: &str, format: Format, path: &Path) ->
             let (output, mut file) = Output::create(path)?;
             let mut stream = sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).fetch_many($c);
             let mut writer: Option<Writer> = None;
-            let mut sink: Option<&mut dyn Write> = Some(&mut file);
+            let mut sink: Option<&mut (dyn Write + Send)> = Some(&mut file);
             let mut closed = false;
             while let Some(item) = stream.try_next().await? {
                 let Either::Right(row) = item else {

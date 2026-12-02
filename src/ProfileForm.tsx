@@ -105,8 +105,12 @@ export function ProfileForm({ profile, onChange, password, onPassword, remember,
           <input type="checkbox" checked={profile.critical} onChange={(e) => set({ critical: e.target.checked })} />
           Confirmar cada escritura
         </label>
+        <label className="check">
+          <input type="checkbox" checked={profile.history} onChange={(e) => set({ history: e.target.checked })} />
+          Guardar el historial de consultas en esta computadora
+        </label>
         <p className="hint">
-          Solo lectura evita descuidos, pero una función del servidor puede tener efectos que Balam no ve. Un usuario con permisos limitados es la mejor defensa.
+          El historial guarda el SQL tal como lo escribes, con los datos que contenga. Solo lectura evita descuidos, pero una función del servidor puede tener efectos que Balam no ve. Un usuario con permisos limitados es la mejor defensa.
         </p>
       </fieldset>
 

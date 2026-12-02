@@ -43,6 +43,8 @@ pub struct Routine {
 pub struct Catalog {
     conn: Conn,
     engine: Engine,
+    target: Target,
+    password: String,
 }
 
 type Rows = Vec<Vec<Option<String>>>;
@@ -71,11 +73,21 @@ impl Catalog {
         Ok(Self {
             conn: Conn::connect(target, password, true).await?,
             engine: target.engine(),
+            target: target.clone(),
+            password: password.to_owned(),
         })
     }
 
     async fn rows(&mut self, sql: &str) -> Result<Rows> {
-        Ok(self.conn.fetch(sql, usize::MAX).await?.rows)
+        match self.conn.fetch(sql, usize::MAX).await {
+            // El servidor pudo cerrar esta conexión por inactividad. Solo hace lecturas, así que
+            // abrir otra y repetir es seguro; la conexión del usuario nunca hace esto.
+            Err(Error::Database(sqlx::Error::Io(_))) => {
+                self.conn = Conn::connect(&self.target, &self.password, true).await?;
+                Ok(self.conn.fetch(sql, usize::MAX).await?.rows)
+            }
+            other => Ok(other?.rows),
+        }
     }
 
     pub async fn databases(&mut self) -> Result<Vec<String>> {

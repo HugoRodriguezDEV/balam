@@ -33,6 +33,7 @@ jobs:
       - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
       - run: npm ci
       - run: npm run check:design
+      - run: node --test scripts/format.test.mjs
       - run: npm run build
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -45,6 +46,14 @@ jobs:
         env:
           BALAM_TEST_TLS_DIR: ${{ runner.temp }}/tls
           BALAM_TEST_KEYCHAIN: 1
+      - name: Pruebas con MySQL 8.4
+        run: |
+          docker run -d --name my8 -e MYSQL_USER=balam -e MYSQL_PASSWORD=balam -e MYSQL_DATABASE=balam \
+            -e MYSQL_RANDOM_ROOT_PASSWORD=1 -p 127.0.0.1:3308:3306 mysql:8.4 --log-bin-trust-function-creators=1
+          # Por TCP: durante la preparación el servidor solo escucha en el socket.
+          for _ in $(seq 60); do docker exec my8 mysql -h127.0.0.1 -ubalam -pbalam -e 'select 1' balam >/dev/null 2>&1 && break; sleep 2; done
+          cargo test --locked -p balam-core --test daily --test engines
+        env: { BALAM_TEST_MYSQL_PORT: 3308 }
       - run: cargo build --locked -p balam --features tauri/custom-protocol
       - run: xvfb-run dbus-run-session scripts/check-network.sh target/debug/balam
       - run: scripts/check-paths.sh target/debug/balam

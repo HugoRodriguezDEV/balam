@@ -25,6 +25,7 @@ const blank = (): api.Profile => ({
   },
   read_only: false,
   critical: false,
+  history: true,
   team: null,
 })
 

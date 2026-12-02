@@ -25,65 +25,65 @@ Balam ejecuta SQL, pero obliga a volver a otra herramienta para corregir una cel
 ## Requisitos P0
 
 ### 2.1a Bases, tablas y vistas
-- [ ] Árbol base → esquema → tablas y vistas → columnas con tipo y nulabilidad.
-- [ ] Carga por nivel: una base con 5000 tablas muestra el primer nivel en menos de 1 segundo en red local.
-- [ ] Cambiar de base conserva el perfil, el entorno y sus protecciones.
-- [ ] Un objeto sin permisos muestra el motivo y no rompe el árbol.
+- [x] Árbol base → esquema → tablas y vistas → columnas con tipo y nulabilidad.
+- [x] Carga por nivel: una base con 5000 tablas muestra el primer nivel en menos de 1 segundo en red local.
+- [x] Cambiar de base conserva el perfil, el entorno y sus protecciones.
+- [x] Un objeto sin permisos muestra el motivo y no rompe el árbol.
 
 ### 2.1b Procedimientos y funciones
-- [ ] Lista procedimientos, funciones y triggers con su firma y definición.
-- [ ] Distingue funciones sobrecargadas en PostgreSQL.
-- [ ] SQLite oculta las secciones que no existen.
+- [x] Lista procedimientos, funciones y triggers con su firma y definición.
+- [x] Distingue funciones sobrecargadas en PostgreSQL.
+- [x] SQLite oculta las secciones que no existen.
 
 ### 2.3a Ver, filtrar y ordenar
-- [ ] Páginas con tamaño configurable y orden estable; desplazarse por 100 000 filas no carga todas en memoria.
-- [ ] Filtros por columna (igual, contiene, mayor, menor, nulo) y orden por varias columnas, ejecutados en el servidor.
-- [ ] Los valores viajan como parámetros, nunca concatenados.
-- [ ] `NULL`, texto vacío y binario se distinguen.
+- [x] Páginas con tamaño configurable y orden estable; desplazarse por 100 000 filas no carga todas en memoria.
+- [x] Filtros por columna (igual, contiene, mayor, menor, nulo) y orden por varias columnas, ejecutados en el servidor.
+- [x] Los valores viajan como parámetros, nunca concatenados.
+- [x] `NULL`, texto vacío y binario se distinguen.
 
 ### 2.3b Insertar, actualizar y eliminar
-- [ ] Los cambios quedan pendientes y marcados hasta pulsar "Aplicar", que muestra el SQL.
-- [ ] Se aplican en una transacción: todo o nada.
-- [ ] Solo se edita con llave primaria o única no nula; si no hay, la cuadrícula explica por qué es de solo lectura.
-- [ ] Si otra persona cambió la fila, no se sobrescribe: se muestran ambos valores.
-- [ ] Cada `UPDATE` o `DELETE` debe afectar exactamente una fila o se revierte todo.
-- [ ] Respeta solo lectura y confirmación de la fase 2.
-- [ ] Cerrar con cambios pendientes pide confirmación.
+- [x] Los cambios quedan pendientes y marcados hasta pulsar "Aplicar", que muestra el SQL.
+- [x] Se aplican en una transacción: todo o nada.
+- [x] Solo se edita con llave primaria o única no nula; si no hay, la cuadrícula explica por qué es de solo lectura.
+- [x] Si otra persona cambió la fila, no se sobrescribe: se muestran ambos valores.
+- [x] Cada `UPDATE` o `DELETE` debe afectar exactamente una fila o se revierte todo.
+- [x] Respeta solo lectura y confirmación de la fase 2.
+- [x] Cerrar con cambios pendientes pide confirmación.
 
 ### 3.1a Resaltado
-- [ ] Usa el dialecto del motor conectado.
+- [x] Usa el dialecto del motor conectado.
 
 ### 3.1b Autocompletado
-- [ ] Sugiere palabras clave, esquemas, tablas y columnas, y resuelve alias (`c.` en `FROM clientes c`).
-- [ ] Responde en menos de 100 ms con 5000 tablas, usando metadatos en caché.
+- [x] Sugiere palabras clave, esquemas, tablas y columnas, y resuelve alias (`c.` en `FROM clientes c`).
+- [x] Responde en menos de 100 ms con 5000 tablas, usando metadatos en caché.
 
 ### 3.1c Formateo
-- [ ] Formatea la selección o todo con un atajo y se deshace en un paso.
-- [ ] No altera cadenas ni comentarios; si no entiende el SQL, lo deja igual y avisa.
+- [x] Formatea la selección o todo con un atajo y se deshace en un paso.
+- [x] No altera cadenas ni comentarios; si no entiende el SQL, lo deja igual y avisa.
 
 ### 3.2a Historial por entorno
-- [ ] Guarda SQL, perfil, entorno, fecha, duración y resultado (éxito, error o cancelada), no las filas.
-- [ ] Filtra por entorno y, por omisión, muestra solo el actual.
-- [ ] Abrir una entrada la copia al editor; nunca la ejecuta.
-- [ ] Se puede borrar, limitar por antigüedad y desactivar por perfil. No se guardan sentencias que fijan contraseñas.
+- [x] Guarda SQL, perfil, entorno, fecha, duración y resultado (éxito, error o cancelada), no las filas.
+- [x] Filtra por entorno y, por omisión, muestra solo el actual.
+- [x] Abrir una entrada la copia al editor; nunca la ejecuta.
+- [x] Se puede borrar, limitar por antigüedad y desactivar por perfil. No se guardan sentencias que fijan contraseñas.
 
 ### 3.2b Favoritos
-- [ ] Guardar con nombre, carpeta y búsqueda; para un perfil o para todos.
+- [x] Guardar con nombre, carpeta y búsqueda; para un perfil o para todos.
 
 ### 3.4 Transacciones
-- [ ] Modo automático o manual por sesión; manual por omisión en producción cuando se permite escribir.
-- [ ] Botones "Confirmar" y "Revertir" con indicador de transacción abierta y su duración.
-- [ ] El indicador es correcto aunque se escriba `BEGIN` o `COMMIT` a mano, y muestra si la transacción falló.
-- [ ] Desconectar o cerrar con una transacción abierta pregunta qué hacer.
-- [ ] Avisa de sentencias que confirman solas, como DDL en MySQL.
+- [x] Modo automático o manual por sesión; manual por omisión en producción cuando se permite escribir.
+- [x] Botones "Confirmar" y "Revertir" con indicador de transacción abierta y su duración.
+- [x] El indicador es correcto aunque se escriba `BEGIN` o `COMMIT` a mano, y muestra si la transacción falló.
+- [x] Desconectar o cerrar con una transacción abierta pregunta qué hacer.
+- [x] Avisa de sentencias que confirman solas, como DDL en MySQL.
 
 ### 4.2a Exportar resultados
-- [ ] CSV (UTF-8, separador elegible) y JSON, de lo visible o de la consulta completa, sin cargarla en memoria.
-- [ ] El CSV ofrece neutralizar celdas que una hoja de cálculo interpretaría como fórmula.
+- [x] CSV (UTF-8, separador elegible) y JSON, de lo visible o de la consulta completa, sin cargarla en memoria.
+- [x] El CSV ofrece neutralizar celdas que una hoja de cálculo interpretaría como fórmula.
 
 ### 4.3b Cancelar consultas propias
-- [ ] El botón y `Esc` cancelan en PostgreSQL, MySQL y SQLite, y la sesión sigue utilizable.
-- [ ] La interfaz informa si la transacción quedó abierta o revertida.
+- [x] El botón y `Esc` cancelan en PostgreSQL, MySQL y SQLite, y la sesión sigue utilizable.
+- [x] La interfaz informa si la transacción quedó abierta o revertida.
 
 ## Requisitos P1
 - Varias pestañas de editor y recuperación de borradores.
