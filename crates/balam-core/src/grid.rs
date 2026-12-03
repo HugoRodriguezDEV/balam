@@ -67,7 +67,7 @@ pub struct GridColumn {
     /// Los tipos binarios y las columnas calculadas no se editan como texto.
     pub editable: bool,
     #[serde(skip)]
-    binary: bool,
+    pub(crate) binary: bool,
     /// Tipo sin longitud: convertir a `varchar(3)` recortaría el texto sin avisar.
     #[serde(skip)]
     cast: String,
@@ -221,6 +221,89 @@ impl Stmt {
         self
     }
 
+    /// Inserción de varias filas. Los binarios llegan en hexadecimal, como se exportan.
+    pub(crate) fn insert(
+        t: &TableRef,
+        columns: &[&GridColumn],
+        rows: &[Vec<Option<String>>],
+        e: Engine,
+    ) -> Self {
+        let mut s = Self::new(e);
+        let names: Vec<_> = columns.iter().map(|c| quote(&c.name, e)).collect();
+        s.push(&format!(
+            "INSERT INTO {} ({}) VALUES ",
+            table_name(t, e),
+            names.join(", ")
+        ));
+        for (i, row) in rows.iter().enumerate() {
+            s.push(if i > 0 { ", (" } else { "(" });
+            for (j, (c, v)) in columns.iter().zip(row).enumerate() {
+                if j > 0 {
+                    s.push(", ");
+                }
+                // `UNHEX` devuelve NULL si no es hexadecimal: eso perdería el dato en silencio.
+                let hex = v
+                    .as_ref()
+                    .and_then(|v| v.strip_prefix("0x"))
+                    .filter(|h| h.len() % 2 == 0 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+                let blob =
+                    c.binary || e == Engine::Sqlite && c.kind.to_uppercase().contains("BLOB");
+                match (e, hex) {
+                    (Engine::Mysql | Engine::Sqlite, Some(hex)) if blob => {
+                        s.params.push(Some(hex.to_owned()));
+                        s.push("UNHEX(?)");
+                    }
+                    (Engine::Mssql, _) if c.binary => {
+                        s.params.push(v.clone());
+                        let n = s.params.len();
+                        s.push(&format!("CONVERT(varbinary(max), @P{n}, 1)"));
+                    }
+                    _ => {
+                        s.value(v.clone(), &c.cast);
+                    }
+                }
+            }
+            s.push(")");
+        }
+        s
+    }
+
+    /// En SQL Server un valor que no se puede convertir revierte la transacción entera.
+    /// Por eso se buscan antes: devuelve la posición (fila × columnas + columna) de cada uno.
+    pub(crate) fn unconvertible(
+        columns: &[&GridColumn],
+        rows: &[Vec<Option<String>>],
+    ) -> Option<Self> {
+        let mut s = Self::new(Engine::Mssql);
+        for (i, row) in rows.iter().enumerate() {
+            for (j, (c, v)) in columns.iter().zip(row).enumerate() {
+                if v.is_none() || !c.binary && c.cast.ends_with("varchar(max)") {
+                    continue;
+                }
+                s.push(if s.params.is_empty() {
+                    "SELECT n FROM (VALUES "
+                } else {
+                    ", "
+                });
+                s.params.push(v.clone());
+                let (kind, style) = match c.binary {
+                    true => ("varbinary(max)", ", 1"),
+                    false => (c.cast.as_str(), mssql_style(&c.cast)),
+                };
+                s.push(&format!(
+                    "({}, IIF(TRY_CONVERT({kind}, @P{}{style}) IS NULL, 1, 0))",
+                    i * columns.len() + j,
+                    s.params.len()
+                ));
+            }
+        }
+        if s.params.is_empty() {
+            return None;
+        }
+        s.push(") v(n, mal) WHERE mal = 1");
+        Some(s)
+    }
+
     /// Como `value`, pero para comparar contra el texto de la columna.
     fn text(&mut self, v: Option<String>) -> &mut Self {
         self.value(
@@ -276,7 +359,7 @@ impl Stmt {
     }
 }
 
-fn table_name(t: &TableRef, e: Engine) -> String {
+pub(crate) fn table_name(t: &TableRef, e: Engine) -> String {
     format!("{}.{}", quote(&t.schema, e), quote(&t.name, e))
 }
 
@@ -320,7 +403,7 @@ fn mssql_style(kind: &str) -> &'static str {
 
 impl Session {
     /// Columnas de la tabla y la llave con la que se identifica una fila.
-    async fn describe(&mut self, t: &TableRef) -> Result<Vec<GridColumn>> {
+    pub(crate) async fn describe(&mut self, t: &TableRef) -> Result<Vec<GridColumn>> {
         let e = self.target().engine();
         let (schema, name) = (literal(&t.schema, e), literal(&t.name, e));
         let sql = match e {
@@ -410,6 +493,25 @@ impl Session {
             })
             .collect();
         Ok((names, kinds, s))
+    }
+
+    /// Todas las filas de esas columnas. En SQLite, cada valor llega escrito como SQL.
+    pub(crate) fn whole(&self, t: &TableRef, columns: &[GridColumn]) -> Stmt {
+        let e = self.target().engine();
+        let list: Vec<_> = columns
+            .iter()
+            .map(|c| match e {
+                Engine::Sqlite => format!("quote({})", quote(&c.name, e)),
+                _ => as_text(c, e),
+            })
+            .collect();
+        let mut s = Stmt::new(e);
+        s.push(&format!(
+            "SELECT {} FROM {}",
+            list.join(", "),
+            table_name(t, e)
+        ));
+        s
     }
 
     fn build(
@@ -553,7 +655,7 @@ impl Session {
         })
     }
 
-    async fn is_table(&mut self, t: &TableRef) -> Result<bool> {
+    pub(crate) async fn is_table(&mut self, t: &TableRef) -> Result<bool> {
         let e = self.target().engine();
         let (schema, name) = (literal(&t.schema, e), literal(&t.name, e));
         let sql = match e {
@@ -801,7 +903,7 @@ fn unchanged(s: &mut Stmt, columns: &[GridColumn], old: &Values) -> Result<()> {
     Ok(())
 }
 
-async fn execute(conn: &mut Conn, s: &Stmt) -> Result<u64> {
+pub(crate) async fn execute(conn: &mut Conn, s: &Stmt) -> Result<u64> {
     watched!(conn, raw => Ok(match raw {
         Raw::Postgres(c) => bound!(s).execute(c).await?.rows_affected(),
         Raw::Mysql(c) => bound!(s).execute(c).await?.rows_affected(),

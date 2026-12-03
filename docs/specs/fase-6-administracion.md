@@ -32,17 +32,17 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 ### 6.1 Respaldo, formatos y entre entornos
 
 **4.2b Exportar e importar**
-- [ ] SQL, CSV, JSON y Excel (`.xlsx`), de una tabla, varias o una consulta.
-- [ ] Importar ofrece vista previa, relación de columnas y tipos, y reporte de filas rechazadas.
-- [ ] La importación es todo o nada por omisión y 1 millón de filas CSV no se cargan completas en memoria.
-- [ ] Excel avisa antes de superar 1 048 576 filas y conserva como texto los números largos y ceros iniciales.
+- [x] SQL, CSV, JSON y Excel (`.xlsx`), de una tabla, varias o una consulta.
+- [x] Importar ofrece vista previa, relación de columnas y tipos, y reporte de filas rechazadas.
+- [x] La importación es todo o nada por omisión y 1 millón de filas CSV no se cargan completas en memoria.
+- [x] Excel avisa antes de superar 1 048 576 filas y conserva como texto los números largos y ceros iniciales.
 
 **4.2c Respaldar y restaurar**
-- [ ] Estructura, datos o ambos; toda la base o tablas elegidas.
-- [ ] Un respaldo se marca como correcto solo si la herramienta terminó bien; un archivo parcial nunca parece válido.
-- [ ] Restaurar muestra destino y entorno, y pasa por la compuerta de la fase 2.
-- [ ] En CI, respaldar y restaurar en una base vacía da el mismo esquema y los mismos datos.
-- [ ] Los archivos se crean con permisos solo para el usuario; el cifrado es P1.
+- [x] Estructura, datos o ambos; toda la base o tablas elegidas.
+- [x] Un respaldo se marca como correcto solo si la herramienta terminó bien; un archivo parcial nunca parece válido.
+- [x] Restaurar muestra destino y entorno, y pasa por la compuerta de la fase 2.
+- [x] En CI, respaldar y restaurar en una base vacía da el mismo esquema y los mismos datos.
+- [x] Los archivos se crean con permisos solo para el usuario; el cifrado es P1.
 
 **4.2d Mover datos entre entornos**
 - [ ] Elegir origen y destino, ambos con su etiqueta de entorno siempre visible.

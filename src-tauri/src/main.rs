@@ -11,12 +11,13 @@ use std::{
 };
 
 use balam_core::{
-    Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction,
+    Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction, backup,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
     ddl::{self, Change as SchemaChange, DdlPlan, SchemaApplied},
     explain::Explained,
     export::{self, Format},
     grid::{Applied, Edit, Page, PageRequest, TableRef},
+    import::{self, Imported},
     library::{Entry, Favorite, Library, NewEntry, Outcome},
     profiles::{Environment, Keychain, Profile, Store},
     schema::{ForeignKey, TableSchema},
@@ -466,6 +467,8 @@ async fn export_data(
     let name = match format {
         Format::Csv { .. } => "resultado.csv",
         Format::Json => "resultado.json",
+        Format::Xlsx => "resultado.xlsx",
+        Format::Sql { .. } => "resultado.sql",
     };
     let Some(path) = save_dialog(app, name.into()).await? else {
         return Ok(None);
@@ -480,6 +483,122 @@ async fn export_data(
         }
     }?;
     Ok(Some(rows))
+}
+
+/// CSV y JSON van a una carpeta, un archivo por tabla. SQL y Excel, a un solo archivo.
+#[tauri::command]
+async fn export_tables(
+    tables: Vec<TableRef>,
+    format: Format,
+    content: export::Content,
+    app: AppHandle,
+    current: State<'_, Current>,
+) -> Reply<Option<u64>> {
+    let path = match format {
+        Format::Xlsx => save_dialog(app, "tablas.xlsx".into()).await?,
+        Format::Sql { .. } => save_dialog(app, "tablas.sql".into()).await?,
+        Format::Csv { .. } | Format::Json => folder_dialog(app).await?,
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    match format {
+        Format::Sql { .. } => {
+            session!(current, s => s.export_script(&tables, content, &path).await)
+        }
+        _ => session!(current, s => s.export_tables(&tables, format, &path).await),
+    }
+    .map(Some)
+}
+
+async fn folder_dialog(app: AppHandle) -> Reply<Option<PathBuf>> {
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(text)?;
+    picked.map(|p| p.into_path().map_err(text)).transpose()
+}
+
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Reply<Option<PathBuf>> {
+    folder_dialog(app).await
+}
+
+#[tauri::command]
+async fn preview_import(path: PathBuf, source: import::Source) -> Reply<import::Preview> {
+    tauri::async_runtime::spawn_blocking(move || import::preview(&path, &source).map_err(text))
+        .await
+        .map_err(text)?
+}
+
+#[tauri::command]
+async fn import_data(
+    request: import::Request,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Imported> {
+    session!(current, s => s.import(&request, confirmation.as_ref()).await)
+}
+
+/// Un script se abre en el editor: así pasa por las mismas protecciones que lo escrito a mano.
+#[tauri::command]
+async fn open_script(app: AppHandle) -> Reply<Option<String>> {
+    const LIMIT: u64 = 5 * 1024 * 1024;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let file = app.dialog().file().add_filter("SQL", &["sql"]);
+        file.blocking_pick_file()
+    })
+    .await
+    .map_err(text)?;
+    let Some(path) = picked else { return Ok(None) };
+    let path = path.into_path().map_err(text)?;
+    if std::fs::metadata(&path).map_err(text)?.len() > LIMIT {
+        return Err(
+            "El archivo pasa de 5 MB. Si es un respaldo, usa Restaurar en una base vacía.".into(),
+        );
+    }
+    let content = std::fs::read_to_string(path).map_err(text)?;
+    Ok(Some(content))
+}
+
+/// Pide dónde guardar y devuelve los bytes escritos.
+#[tauri::command]
+async fn backup(
+    options: backup::Options,
+    name: String,
+    app: AppHandle,
+    current: State<'_, Current>,
+) -> Reply<Option<u64>> {
+    let Some(path) = save_dialog(app, name).await? else {
+        return Ok(None);
+    };
+    session!(current, s => s.backup(&options, &path).await).map(Some)
+}
+
+/// Devuelve la pregunta, o nada si ya restauró.
+#[tauri::command]
+async fn restore(
+    path: PathBuf,
+    tools: Option<PathBuf>,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Option<Execution>> {
+    session!(current, s => s.restore(&path, tools.as_deref(), confirmation.as_ref()).await)
+}
+
+#[tauri::command]
+async fn backup_on_server(name: String, current: State<'_, Current>) -> Reply<String> {
+    session!(current, s => s.backup_on_server(&name).await)
+}
+
+#[tauri::command]
+async fn restore_on_server(
+    path: String,
+    database: String,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Option<Execution>> {
+    session!(current, s => s.restore_on_server(&path, &database, confirmation.as_ref()).await)
 }
 
 #[tauri::command]
@@ -733,6 +852,15 @@ fn main() {
             page,
             apply_edits,
             export_data,
+            export_tables,
+            pick_folder,
+            preview_import,
+            import_data,
+            open_script,
+            backup,
+            restore,
+            backup_on_server,
+            restore_on_server,
             schema,
             preview_schema,
             plan_schema,

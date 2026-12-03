@@ -60,6 +60,11 @@ jobs:
           BALAM_TEST_KEYCHAIN: 1
       - name: Base accesible solo por VPN, que se corta sin avisar
         run: scripts/vpn-test.sh "$(cargo test --locked -p balam-core --test ssh --no-run 2>&1 | grep -o 'target/[^)]*' | tail -1)"
+      - name: Importar y exportar un millón de filas sin llenar la memoria
+        run: cargo test --locked -p balam-core --test transfer -- --ignored --nocapture
+        env:
+          BALAM_TEST_PG_PORT: ''
+          BALAM_TEST_MYSQL_PORT: ''
       - name: Pruebas con MySQL 8.4
         run: |
           docker run -d --name my8 -e MYSQL_USER=balam -e MYSQL_PASSWORD=balam -e MYSQL_DATABASE=balam \
@@ -67,7 +72,7 @@ jobs:
           # Por TCP: durante la preparación el servidor solo escucha en el socket.
           for _ in $(seq 60); do docker exec my8 mysql -h127.0.0.1 -ubalam -pbalam -e 'select 1' balam >/dev/null 2>&1 && break; sleep 2; done
           docker exec my8 mysql -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%'"
-          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup
+          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup --test transfer
         env:
           BALAM_TEST_MYSQL_PORT: 3308
           BALAM_TEST_TOOLS: ${{ runner.temp }}/tools8

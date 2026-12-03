@@ -1,0 +1,290 @@
+import { useState } from 'react'
+import { confirmed, type AdminProps } from './Admin'
+import * as api from './api'
+import { Icon } from './design/Icon'
+import { DEFAULT_FORMAT, FormatFields, SeparatorField } from './ExportDialog'
+
+const tableId = (t: api.TableRef) => `${t.schema}.${t.name}`
+const CONTENTS: Record<api.Content, string> = { all: 'Estructura y datos', schema: 'Solo estructura', data: 'Solo datos' }
+const TOOLS = 'balam.tools'
+const today = () => new Date().toLocaleDateString('sv-SE')
+
+export function Transfer(props: AdminProps) {
+  const { profile, tables } = props
+  const [chosen, setChosen] = useState<string[]>([])
+  const real = tables.filter((t) => !t.view)
+  const picked = real.filter((t) => chosen.includes(tableId(t)))
+  return (
+    <div className="admin-columns">
+      <fieldset className="table-picker">
+        <legend>Tablas ({picked.length || 'todas'})</legend>
+        <p className="hint">Sin elegir ninguna, se usan todas.</p>
+        <div>
+          {real.map((t) => (
+            <label key={tableId(t)} className="check">
+              <input
+                type="checkbox"
+                checked={chosen.includes(tableId(t))}
+                onChange={(e) => setChosen(e.target.checked ? [...chosen, tableId(t)] : chosen.filter((c) => c !== tableId(t)))}
+              />
+              {tableId(t)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div>
+        {profile.target.engine === 'mssql' ? <ServerBackup {...props} /> : <Backup {...props} picked={picked} />}
+        <Export {...props} picked={picked.length ? picked : real} />
+        <Import {...props} tables={real} />
+      </div>
+    </div>
+  )
+}
+
+type Picked = AdminProps & { picked: api.Table[] }
+const refs = (tables: api.Table[]): api.TableRef[] => tables.map(({ schema, name }) => ({ schema, name }))
+
+function Backup({ profile, busy, readOnly, picked, attempt, ask, onChanged, onToast }: Picked) {
+  const sqlite = profile.target.engine === 'sqlite'
+  const [content, setContent] = useState<api.Content>('all')
+  const [tools, setTools] = useState(() => localStorage.getItem(TOOLS))
+  const extension = sqlite ? 'db' : profile.target.engine === 'postgres' ? 'dump' : 'sql'
+  const name = api.databaseName(profile.target).replace(/\.[^.]*$/, '')
+
+  const save = () =>
+    attempt(async () => {
+      const options = { content: sqlite ? 'all' : content, tables: sqlite ? [] : refs(picked), tools } as const
+      const bytes = await api.backup(options, `${name}-${today()}.${extension}`)
+      if (bytes !== null) onToast(`Respaldo correcto: ${(bytes / 1024).toLocaleString('es-MX', { maximumFractionDigits: 0 })} KB.`)
+    })
+  const restore = () =>
+    attempt(async () => {
+      const path = await api.pickFile()
+      if (!path) return
+      const done = await confirmed(ask, 'Restaurar en esta base', (c) => api.restore(path, tools, c))
+      if (!done) return
+      await onChanged()
+      onToast('Respaldo restaurado.')
+    })
+
+  return (
+    <section>
+      <h3>Respaldar y restaurar</h3>
+      {sqlite ? (
+        <p className="hint">Copia la base completa y comprueba que quedó íntegra. Para restaurar, abre la copia como otra conexión.</p>
+      ) : (
+        <>
+          <label>Contenido
+            <select value={content} onChange={(e) => setContent(e.target.value as api.Content)}>
+              {Object.entries(CONTENTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <p className="hint">
+            Usa las herramientas oficiales del motor{tools ? <> en <code>{tools}</code></> : ' que estén instaladas'}. {' '}
+            <button type="button" className="link" onClick={() => attempt(async () => {
+              const folder = await api.pickFolder()
+              if (!folder) return
+              localStorage.setItem(TOOLS, folder)
+              setTools(folder)
+            })}>Elegir su carpeta…</button>
+            {tools && <button type="button" className="link" onClick={() => { localStorage.removeItem(TOOLS); setTools(null) }}>Buscarlas solas</button>}
+          </p>
+        </>
+      )}
+      <p className="buttons">
+        <button className="primary" disabled={busy} onClick={save}><Icon name="backup" />Respaldar…</button>
+        {!sqlite && <button disabled={busy || readOnly} onClick={restore} title="Solo en una base vacía"><Icon name="restore" />Restaurar aquí…</button>}
+      </p>
+      <p className="hint">El archivo no va cifrado y solo tu usuario puede leerlo. Restaurar exige una base vacía: nunca escribe encima de datos.</p>
+    </section>
+  )
+}
+
+function ServerBackup({ profile, busy, readOnly, attempt, ask, onToast }: AdminProps) {
+  const base = api.databaseName(profile.target)
+  const [name, setName] = useState(`${base}-${today()}.bak`)
+  const [path, setPath] = useState('')
+  const [database, setDatabase] = useState(`${base}_restaurada`)
+  return (
+    <section>
+      <h3>Respaldar y restaurar en el servidor</h3>
+      <p className="notice warning"><Icon name="warning" /><span>SQL Server guarda la copia en <strong>su</strong> disco, no en esta computadora.</span></p>
+      <label>Nombre del archivo<input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} /></label>
+      <p className="buttons">
+        <button className="primary" disabled={busy || readOnly || !name} onClick={() => attempt(async () => {
+          const made = await api.backupOnServer(name)
+          setPath(made)
+          onToast(`Respaldo comprobado: ${made}`)
+        })}><Icon name="backup" />Respaldar</button>
+      </p>
+      <label>Archivo en el servidor<input value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} /></label>
+      <label>Base nueva<input value={database} onChange={(e) => setDatabase(e.target.value)} spellCheck={false} /></label>
+      <p className="buttons">
+        <button disabled={busy || readOnly || !path || !database} onClick={() => attempt(async () => {
+          const done = await confirmed(ask, 'Restaurar en una base nueva', (c) => api.restoreOnServer(path, database, c))
+          if (done) onToast(`Se creó la base ${database}.`)
+        })}><Icon name="restore" />Restaurar en una base nueva</button>
+      </p>
+    </section>
+  )
+}
+
+function Export({ profile, busy, picked, attempt, onToast }: Picked) {
+  const [format, setFormat] = useState<api.Format>(DEFAULT_FORMAT)
+  const [content, setContent] = useState<api.Content>('all')
+  return (
+    <section>
+      <h3>Exportar tablas</h3>
+      <FormatFields engine={profile.target.engine} value={format} onChange={setFormat} />
+      {format.format === 'sql' && (
+        <>
+          <label>Contenido
+            <select value={content} onChange={(e) => setContent(e.target.value as api.Content)}>
+              {Object.entries(CONTENTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <p className="hint">Incluye tablas, índices y relaciones. No incluye vistas, funciones, triggers ni permisos.</p>
+        </>
+      )}
+      <p className="buttons">
+        <button disabled={busy || !picked.length} onClick={() => attempt(async () => {
+          const rows = await api.exportTables(refs(picked), format, content)
+          if (rows !== null) onToast(`Exportado: ${api.describeSize(rows, 'fila', 'filas')} de ${api.describeSize(picked.length, 'tabla', 'tablas')}.`)
+        })}>
+          <Icon name="export" />{format.format === 'csv' || format.format === 'json' ? 'Elegir una carpeta vacía…' : 'Elegir dónde guardar…'}
+        </button>
+      </p>
+    </section>
+  )
+}
+
+function Import({ busy, readOnly, tables, attempt, ask, onChanged, onText, onToast }: AdminProps) {
+  const [file, setFile] = useState<{ path: string; source: api.FileSource } | null>(null)
+  const [preview, setPreview] = useState<api.ImportPreview | null>(null)
+  const [target, setTarget] = useState('')
+  const [columns, setColumns] = useState<api.Column[]>([])
+  /** Columna del archivo → columna de la tabla; vacío es no importarla. */
+  const [mapping, setMapping] = useState<Record<string, string>>({})
+  const [skip, setSkip] = useState(false)
+  const [report, setReport] = useState<api.ImportReport | null>(null)
+
+  const match = (from: string[], to: api.Column[]) =>
+    Object.fromEntries(from.map((f) => [f, to.find((c) => c.name.toLowerCase() === f.trim().toLowerCase())?.name ?? '']))
+
+  async function read(path: string, source: api.FileSource) {
+    setReport(null)
+    setFile({ path, source })
+    setPreview(null)
+    const next = await api.previewImport(path, source)
+    setPreview(next)
+    setMapping(match(next.columns, columns))
+  }
+  const open = () =>
+    attempt(async () => {
+      const path = await api.pickFile()
+      if (!path) return
+      const kind = path.split('.').pop()!.toLowerCase()
+      await read(path, kind === 'json' ? { format: 'json' } : kind === 'xlsx' ? { format: 'xlsx' } : { format: 'csv', separator: ',' })
+    })
+  const choose = (id: string) => {
+    setTarget(id)
+    setReport(null)
+    const table = tables.find((t) => tableId(t) === id)
+    return attempt(async () => {
+      const found = table ? await api.listColumns({ schema: table.schema, name: table.name }) : []
+      setColumns(found)
+      if (preview) setMapping(match(preview.columns, found))
+    })
+  }
+  const used = Object.entries(mapping).filter(([, to]) => to)
+  const repeated = new Set(used.map(([, to]) => to)).size < used.length
+  const missing = columns.filter((c) => !c.nullable && !used.some(([, to]) => to === c.name))
+
+  const run = () =>
+    attempt(async () => {
+      const table = tables.find((t) => tableId(t) === target)!
+      const request = {
+        ...file!,
+        table: { schema: table.schema, name: table.name },
+        mapping: used.map(([from, to]) => ({ from, to })),
+        skip_rejected: skip,
+      }
+      const result = await confirmed(ask, `Importar a ${target}`, (c) => api.importData(request, c))
+      if (!result) return
+      setReport(result.done)
+      await onChanged()
+      if (!result.done.rolled_back) onToast(`Importado: ${api.describeSize(result.done.inserted, 'fila', 'filas')}.`)
+    })
+
+  return (
+    <section>
+      <h3>Importar</h3>
+      <p className="buttons">
+        <button disabled={busy} onClick={open}><Icon name="import" />CSV, JSON o Excel…</button>
+        <button disabled={busy} onClick={() => attempt(async () => { const sql = await api.openScript(); if (sql) onText(sql) })} title="Se abre en el editor para que lo revises antes de ejecutarlo">
+          <Icon name="document" />Script SQL…
+        </button>
+      </p>
+      {file && <p><code>{file.path}</code></p>}
+      {file?.source.format === 'csv' && (
+        <SeparatorField value={file.source.separator} onChange={(separator) => void attempt(() => read(file.path, { format: 'csv', separator }))} />
+      )}
+      {preview && (
+        <>
+          <label>Tabla de destino
+            <select value={target} onChange={(e) => void choose(e.target.value)}>
+              <option value="">Elige una tabla</option>
+              {tables.map((t) => <option key={tableId(t)}>{tableId(t)}</option>)}
+            </select>
+          </label>
+          <div className="scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  {preview.columns.map((c) => (
+                    <th key={c} scope="col">
+                      {c || '(sin nombre)'}
+                      <select aria-label={`Columna de destino para ${c}`} value={mapping[c] ?? ''} disabled={!columns.length} onChange={(e) => setMapping({ ...mapping, [c]: e.target.value })}>
+                        <option value="">No importar</option>
+                        {columns.map((o) => <option key={o.name} value={o.name}>{o.name} ({o.kind})</option>)}
+                      </select>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {preview.rows.map((row, i) => (
+                  <tr key={i}>{row.map((cell, j) => <td key={j}>{cell === null ? <em>NULL</em> : cell}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="hint">Se muestran las primeras {preview.rows.length} filas. Una celda vacía se importa como NULL; en CSV, <code>""</code> es texto vacío.</p>
+          {repeated && <p className="error" role="alert">Dos columnas del archivo van a la misma columna de la tabla.</p>}
+          {target && missing.length > 0 && <p className="hint">Sin valor del archivo y no admiten NULL: {missing.map((c) => c.name).join(', ')}. Solo funciona si tienen un valor por omisión.</p>}
+          <label className="check">
+            <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
+            Omitir las filas rechazadas y guardar el resto. Sin marcar, es todo o nada.
+          </label>
+          <p className="buttons">
+            <button className="primary" disabled={busy || readOnly || !target || !used.length || repeated} onClick={run}><Icon name="import" />Importar</button>
+          </p>
+        </>
+      )}
+      {report && (
+        <div role="status">
+          <p className={report.rejected ? 'notice warning' : undefined}>
+            {report.rejected > 0 && <Icon name="warning" />}
+            <span>
+              {report.rolled_back ? 'No se guardó nada. ' : `Se guardaron ${api.describeSize(report.inserted, 'fila', 'filas')}. `}
+              {report.rejected > 0 && `El servidor rechazó ${api.describeSize(report.rejected, 'fila', 'filas')}${report.examples.length < report.rejected || report.rolled_back && report.rejected >= 100 ? ', o más' : ''}.`}
+            </span>
+          </p>
+          {report.examples.length > 0 && (
+            <ul className="rejected">{report.examples.map((r) => <li key={r.row}><strong>Fila {r.row.toLocaleString('es-MX')}:</strong> {r.error}</li>)}</ul>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}

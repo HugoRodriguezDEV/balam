@@ -4,6 +4,7 @@ import { EditorView, keymap } from '@codemirror/view'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import CodeMirror from '@uiw/react-codemirror'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Admin } from './Admin'
 import * as api from './api'
 import { ConfirmDialog, Dialog } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
@@ -27,6 +28,7 @@ const DIALECTS = { postgres: PostgreSQL, mysql: MySQL, mssql: MSSQL, sqlite: SQL
 const RUN_KEY = navigator.platform.startsWith('Mac') ? '⌘ ↵' : 'Ctrl ↵'
 const QUERY = 'query'
 const STRUCTURE = 'structure'
+const ADMIN = 'admin'
 const NO_TX: api.Transaction = { state: 'none', seconds: 0, manual: false }
 const tabId = (t: api.Table) => `${t.schema}.${t.name}`
 
@@ -54,6 +56,7 @@ export function App() {
   const [result, setResult] = useState<api.QueryResult | null>(null)
   const [plan, setPlan] = useState<api.Plan | null>(null)
   const [structure, setStructure] = useState<{ id: string } | 'all' | null>(null)
+  const [admin, setAdmin] = useState(false)
   const [ran, setRan] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [tx, setTx] = useState(NO_TX)
@@ -108,6 +111,7 @@ export function App() {
   function closeTabs() {
     setOpen([])
     setStructure(null)
+    setAdmin(false)
     setDirty([])
     setTab(QUERY)
   }
@@ -319,6 +323,7 @@ export function App() {
         onDatabase={switchDatabase}
         onOpen={openTable}
         onStructure={() => openStructure()}
+        onAdmin={() => { setAdmin(true); setTab(ADMIN) }}
         onText={addText}
         onError={(e) => setError(String(e))}
       />
@@ -340,7 +345,7 @@ export function App() {
           panelId="work-panel"
           active={tab}
           onSelect={setTab}
-          tabs={[{ id: QUERY, label: 'Consulta' }, ...(structure ? [{ id: STRUCTURE, label: dirty.includes(STRUCTURE) ? 'Estructura •' : 'Estructura' }] : []), ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
+          tabs={[{ id: QUERY, label: 'Consulta' }, ...(structure ? [{ id: STRUCTURE, label: dirty.includes(STRUCTURE) ? 'Estructura •' : 'Estructura' }] : []), ...(admin ? [{ id: ADMIN, label: 'Administración' }] : []), ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
         />
         {tab !== QUERY && error && <pre className="error" role="alert">{error}</pre>}
         <div id="work-panel" role="tabpanel" className="panel">
@@ -413,6 +418,21 @@ export function App() {
                 if (dirty.includes(STRUCTURE)) setLeaving(() => close)
                 else close()
               }}
+            />
+          )}
+          {admin && (
+            <Admin
+              profile={profile}
+              hidden={tab !== ADMIN}
+              busy={busy}
+              readOnly={readOnly}
+              tables={tables}
+              attempt={attempt}
+              ask={ask}
+              onChanged={async () => { await loadTables(); await updateTx() }}
+              onText={addText}
+              onToast={(text) => setToast({ kind: 'success', text })}
+              onClose={() => { setAdmin(false); setTab(QUERY) }}
             />
           )}
           {open.map((t) => {
@@ -529,7 +549,7 @@ export function App() {
           </button>
         </footer>
       </Dialog>
-      <ExportDialog choices={exporting} onClose={() => setExporting(null)} run={(a) => void attempt(a)} onDone={(text) => setToast({ kind: 'success', text })} />
+      <ExportDialog engine={profile.target.engine} choices={exporting} onClose={() => setExporting(null)} run={(a) => void attempt(a)} onDone={(text) => setToast({ kind: 'success', text })} />
       <HistoryDialog open={panel === 'history'} profile={profile} onClose={() => setPanel(null)} onPick={addText} />
       <FavoritesDialog open={panel === 'favorites'} profile={profile} code={code} onClose={() => setPanel(null)} onPick={addText} />
       <Toast message={toast} onClose={closeToast} />

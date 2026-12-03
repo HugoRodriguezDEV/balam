@@ -7,6 +7,7 @@ pub mod ddl;
 pub mod explain;
 pub mod export;
 pub mod grid;
+pub mod import;
 pub mod library;
 mod mssql;
 pub mod policy;

@@ -7,13 +7,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+calamine = "0.38.0"
 futures-util = "0.3"
 keyring = "4"
 roxmltree = "0.21.2"
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
+rust_xlsxwriter = { version = "0.103.0", features = ["constant_memory"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 sqlparser = { version = "0.64", features = ["visitor"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "sqlite"] }
 thiserror = "2"

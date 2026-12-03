@@ -389,6 +389,7 @@ impl Conn {
             how,
             link: self.link.clone(),
             running: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
         })
     }
 
@@ -436,6 +437,7 @@ pub struct Canceller {
     how: How,
     link: Link,
     running: AtomicBool,
+    asked: AtomicBool,
 }
 
 /// Marca la consulta como en curso; al soltarse, deja de poder cancelarse.
@@ -452,6 +454,7 @@ impl Canceller {
     pub(crate) fn start(&self) -> Running<'_> {
         // Una cancelación que llegó tarde no debe alcanzar a la consulta siguiente.
         self.set(false);
+        self.asked.store(false, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
         Running(self)
     }
@@ -466,11 +469,17 @@ impl Canceller {
         }
     }
 
+    /// Para el trabajo de varias sentencias: la cancelación pudo caer entre dos.
+    pub(crate) fn cancelled(&self) -> bool {
+        self.asked.load(Ordering::SeqCst)
+    }
+
     /// `false` si no había nada que cancelar.
     pub async fn cancel(&self) -> Result<bool> {
         if !self.running.load(Ordering::SeqCst) {
             return Ok(false);
         }
+        self.asked.store(true, Ordering::SeqCst);
         match &self.how {
             How::Flag(_) | How::Signal(_) => self.set(true),
             How::Sql(sql) => {
