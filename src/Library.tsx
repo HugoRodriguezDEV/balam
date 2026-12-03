@@ -4,7 +4,7 @@ import { Dialog } from './design/Dialog'
 import { EnvBadge, ENVIRONMENTS, type Environment } from './design/EnvBadge'
 import { Icon } from './design/Icon'
 
-type Shared = { open: boolean; profile: api.Profile; onClose: () => void; onPick: (sql: string) => void }
+type Shared = { open: boolean; profile: api.AnyProfile; onClose: () => void; onPick: (sql: string) => void }
 const OUTCOMES = { ok: 'Correcta', error: 'Error', cancelled: 'Cancelada' }
 
 export function HistoryDialog(props: Shared) {

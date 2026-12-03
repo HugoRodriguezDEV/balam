@@ -6,7 +6,7 @@ use std::{
 };
 
 use balam_core::{
-    Error, Result, Server, Target, Tls, TlsMode,
+    Error, Place, Result, Server, Target, Tls, TlsMode,
     profiles::{Environment, Keychain, Profile, Secrets, Store},
     sharing,
     ssh::{Auth, Ssh},
@@ -48,7 +48,7 @@ fn profile(host: &str) -> Profile {
         id: "p1".into(),
         name: "Selva".into(),
         environment: Environment::Production,
-        target: Target::Postgres(Server {
+        target: Place::Sql(Target::Postgres(Server {
             host: host.into(),
             port: 5432,
             user: "usuario-inventado".into(),
@@ -61,10 +61,11 @@ fn profile(host: &str) -> Profile {
             },
             timeout_secs: 10,
             ssh: None,
-        }),
+        })),
         read_only: true,
         critical: true,
         history: true,
+        allow_plain: false,
         team: None,
     }
 }
@@ -153,7 +154,7 @@ fn team_files() {
 
     // Cada persona pone lo suyo.
     let mut mine = store.get("p1").unwrap().clone();
-    let Target::Postgres(s) = &mut mine.target else {
+    let Place::Sql(Target::Postgres(s)) = &mut mine.target else {
         panic!()
     };
     s.user = "ana".into();
@@ -211,7 +212,7 @@ fn ssh_secrets() {
     let mut store = Store::open(dir.path().join("p.json"), Box::new(keys.clone())).unwrap();
     let with = |host: &str, auth: Auth| {
         let mut p = profile("10.0.0.5");
-        if let Target::Postgres(s) = &mut p.target {
+        if let Place::Sql(Target::Postgres(s)) = &mut p.target {
             s.ssh = Some(Ssh {
                 host: host.into(),
                 port: 22,
@@ -244,4 +245,23 @@ fn ssh_secrets() {
         keys.0.lock().unwrap().is_empty(),
         "se olvidan los anteriores"
     );
+}
+
+#[test]
+fn production_redis_needs_encryption() {
+    let server = serde_json::json!({
+        "engine": "redis", "host": "h", "port": 6379, "user": "", "database": "0", "tls": { "mode": "disabled" }
+    });
+    let mut p = profile("h");
+    p.target = serde_json::from_value(server.clone()).unwrap();
+    assert!(matches!(p.target, Place::NoSql(_)));
+    assert!(p.check_exposure().is_err());
+    p.allow_plain = true;
+    assert!(p.check_exposure().is_ok());
+    p.allow_plain = false;
+    p.environment = Environment::Local;
+    assert!(p.check_exposure().is_ok());
+    // Lo que se guarda conserva el motor.
+    let saved = serde_json::to_value(&p.target).unwrap();
+    assert_eq!(saved["engine"], "redis");
 }

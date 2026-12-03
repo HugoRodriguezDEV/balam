@@ -12,7 +12,7 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Engine, Error, Guard, Link, Result, Session,
+    Engine, Error, Guard, Link, Result, Session, Target,
     backup::Options,
     profiles::{Profile, Store, write_private},
     ssh::no_prompts,
@@ -176,8 +176,8 @@ fn stamp(at: i64) -> String {
 }
 
 /// Distingue la base y el perfil: la retención solo toca lo suyo.
-fn prefix(profile: &Profile) -> String {
-    let base = profile.target.database_name();
+fn prefix(profile: &Profile, target: &Target) -> String {
+    let base = target.database_name();
     let base = Path::new(&base).file_stem().map(|s| s.to_string_lossy());
     let clean: String = base
         .unwrap_or_default()
@@ -242,14 +242,15 @@ fn prune(dir: &Path, prefix: &str, extension: &str, keep: Keep, at: i64) -> Resu
 }
 
 async fn make(store: &Store, profile: &Profile, plan: &Plan) -> Result<String> {
-    let engine = profile.target.engine();
+    let target = profile.target.sql()?;
+    let engine = target.engine();
     if engine == Engine::Mssql {
         return Err(other(
             "SQL Server guarda sus copias en el servidor: prográmalas con SQL Server Agent.",
         ));
     }
     plan.check()?;
-    let password = match profile.target.server() {
+    let password = match target.server() {
         None => String::new(),
         Some(_) => store
             .password(profile)?
@@ -257,13 +258,13 @@ async fn make(store: &Store, profile: &Profile, plan: &Plan) -> Result<String> {
     };
     let ssh = store.ssh_secret(profile)?;
     // Sin nadie delante, un servidor SSH desconocido se rechaza.
-    let link = Link::open(&profile.target, &password, ssh.as_deref(), &no_prompts()).await?;
+    let link = Link::open(target, &password, ssh.as_deref(), &no_prompts()).await?;
     let guard = Guard {
         read_only: engine != Engine::Sqlite,
         critical: true,
     };
     let mut session = Session::open(&link, guard).await?;
-    let (prefix, ext, at) = (prefix(profile), extension(engine), now());
+    let (prefix, ext, at) = (prefix(profile, target), extension(engine), now());
     let path = plan.dir.join(format!("{prefix}{}.{ext}", stamp(at)));
     let options = Options {
         tools: plan.tools.clone(),

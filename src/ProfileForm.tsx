@@ -3,11 +3,11 @@ import * as api from './api'
 import { ENVIRONMENTS, type Environment } from './design/EnvBadge'
 import { Icon } from './design/Icon'
 
-const PORTS = { postgres: 5432, mysql: 3306, mssql: 1433 }
+const PORTS = { postgres: 5432, mysql: 3306, mssql: 1433, redis: 6379 }
 
 type Props = {
-  profile: api.Profile
-  onChange: (p: api.Profile) => void
+  profile: api.AnyProfile
+  onChange: (p: api.AnyProfile) => void
   password: string
   onPassword: (p: string) => void
   sshSecret: string
@@ -18,8 +18,8 @@ type Props = {
 
 export function ProfileForm({ profile, onChange, password, onPassword, sshSecret, onSshSecret, remember, onRemember }: Props) {
   const { target } = profile
-  const set = (change: Partial<api.Profile>) => onChange({ ...profile, ...change })
-  const setServer = (change: Partial<api.Server>) => set({ target: { ...target, ...change } as api.Target })
+  const set = (change: Partial<api.AnyProfile>) => onChange({ ...profile, ...change })
+  const setServer = (change: Partial<api.Server>) => set({ target: { ...target, ...change } as api.Place })
   const server = target.engine === 'sqlite' ? null : target
 
   function setEnvironment(environment: Environment) {
@@ -32,17 +32,18 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
     })
   }
 
-  function setEngine(engine: api.Engine) {
+  function setEngine(engine: api.Kind) {
     if (engine === 'sqlite') return set({ target: { engine, path: '' } })
     set({
       target: {
         host: 'localhost',
         user: '',
-        database: '',
         timeout_secs: 10,
         ssh: null,
-        tls: { mode: profile.environment === 'production' ? 'verify-full' : 'preferred', ca: null, cert: null, key: null },
+        tls: { mode: profile.environment === 'production' ? 'verify-full' : engine === 'redis' ? 'disabled' : 'preferred', ca: null, cert: null, key: null },
         ...server,
+        // En Redis la base es un número: lo que hubiera de otro motor no sirve.
+        database: engine === 'redis' ? '0' : target.engine === 'redis' ? '' : (server?.database ?? ''),
         engine,
         port: PORTS[engine],
         // SQL Server no sabe verificar solo la CA.
@@ -67,7 +68,7 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
       </fieldset>
       <fieldset className="choices">
         <legend>Motor</legend>
-        {(Object.keys(api.ENGINES) as api.Engine[]).map((id) => (
+        {(Object.keys(api.ENGINES) as api.Kind[]).map((id) => (
           <label key={id}>
             <input type="radio" name="engine" checked={target.engine === id} onChange={() => setEngine(id)} />
             {api.ENGINES[id]}
@@ -89,9 +90,9 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
           {target.engine === 'mssql' && (
             <p className="hint">Para una instancia con nombre escribe <code>servidor\instancia</code>: el puerto se busca solo. Por SSH escribe el puerto de la instancia.</p>
           )}
-          <label>Base de datos<input value={target.database} onChange={(e) => setServer({ database: e.target.value })} spellCheck={false} required /></label>
+          <label>{target.engine === 'redis' ? 'Número de base' : 'Base de datos'}<input inputMode={target.engine === 'redis' ? 'numeric' : undefined} pattern={target.engine === 'redis' ? '[0-9]+' : undefined} value={target.database} onChange={(e) => setServer({ database: e.target.value })} spellCheck={false} required /></label>
           <div className="pair">
-            <label>Usuario<input value={target.user} onChange={(e) => setServer({ user: e.target.value })} spellCheck={false} autoComplete="off" required /></label>
+            <label>Usuario{target.engine === 'redis' && ' (opcional)'}<input value={target.user} onChange={(e) => setServer({ user: e.target.value })} spellCheck={false} autoComplete="off" required={target.engine !== 'redis'} /></label>
             <label>
               Contraseña
               <input type="password" value={password} onChange={(e) => onPassword(e.target.value)} placeholder={profile.id ? 'Sin cambios' : ''} autoComplete="new-password" />
@@ -119,6 +120,12 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
           <input type="checkbox" checked={profile.history} onChange={(e) => set({ history: e.target.checked })} />
           Guardar el historial de consultas en esta computadora
         </label>
+        {target.engine === 'redis' && profile.environment === 'production' && !target.ssh && target.tls.mode === 'disabled' && (
+          <label className="check">
+            <input type="checkbox" checked={profile.allow_plain} onChange={(e) => set({ allow_plain: e.target.checked })} />
+            Aceptar producción sin SSH ni TLS: la contraseña viaja sin cifrar
+          </label>
+        )}
         <p className="hint">
           El historial guarda el SQL tal como lo escribes, con los datos que contenga. Solo lectura evita descuidos, pero una función del servidor puede tener efectos que Balam no ve. Un usuario con permisos limitados es la mejor defensa.
         </p>
@@ -130,7 +137,7 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
           <label>
             TLS
             <select value={server.tls.mode} onChange={(e) => setServer({ tls: { ...server.tls, mode: e.target.value as api.TlsMode } })}>
-              {(Object.keys(api.TLS_MODES) as api.TlsMode[]).filter((id) => target.engine !== 'mssql' || id !== 'verify-ca').map((id) => <option key={id} value={id}>{api.TLS_MODES[id]}</option>)}
+              {(Object.keys(api.TLS_MODES) as api.TlsMode[]).filter((id) => (target.engine !== 'mssql' || id !== 'verify-ca') && (target.engine !== 'redis' || id !== 'preferred' || server.tls.mode === id)).map((id) => <option key={id} value={id}>{api.TLS_MODES[id]}</option>)}
             </select>
           </label>
           <FileField label="Certificado de la CA (opcional)" value={server.tls.ca} onChange={(ca) => setServer({ tls: { ...server.tls, ca } })} />
@@ -205,11 +212,14 @@ function SshFields({ ssh, onChange, secret, onSecret, saved }: SshProps) {
   )
 }
 
-function weakPoints({ environment, target, read_only, critical, team }: api.Profile) {
+function weakPoints({ environment, target, read_only, critical, team }: api.AnyProfile) {
   const out: string[] = []
   const tls = target.engine === 'sqlite' ? null : target.tls.mode
   if (target.engine === 'mssql' && read_only) {
     out.push('SQL Server no tiene un modo de solo lectura: aquí solo protege el análisis de Balam. Usa un usuario que solo tenga db_datareader.')
+  }
+  if (target.engine === 'redis' && read_only) {
+    out.push('Redis no tiene un modo de solo lectura por sesión: aquí solo protege el análisis de Balam. Usa un usuario ACL con permisos de lectura.')
   }
   if (environment === 'production') {
     if (tls && tls !== 'verify-full') out.push('Con este modo de TLS, alguien en la red podría hacerse pasar por producción.')

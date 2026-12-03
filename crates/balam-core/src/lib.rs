@@ -17,17 +17,22 @@ pub mod jobs;
 pub mod library;
 pub mod monitor;
 mod mssql;
+mod place;
 pub mod policy;
 pub mod profiles;
+pub mod redis_db;
+pub mod redis_policy;
 pub mod schema;
 pub mod session;
 pub mod sharing;
 pub mod ssh;
+mod tls;
 pub mod users;
 
 use serde::{Deserialize, Serialize};
 
 pub use conn::{Canceller, Link, MAX_ROWS, QueryResult};
+pub use place::{Kind, NoSql, Place};
 pub use policy::Risk;
 pub use session::{Confirmation, Execution, Guard, Session, Transaction, TxState};
 
@@ -51,6 +56,8 @@ pub enum Error {
          y se perdieron las tablas temporales y los SET de la sesión."
     )]
     CancelledWithReset,
+    #[error("Este perfil no es de una base SQL.")]
+    NotSql,
     #[error("El nombre de la base no coincide.")]
     WrongName,
     #[error("{0}")]

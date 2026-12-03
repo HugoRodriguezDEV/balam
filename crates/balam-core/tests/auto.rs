@@ -44,10 +44,11 @@ fn profile(id: &str, target: Target) -> Profile {
         id: id.into(),
         name: format!("Perfil {id}"),
         environment: Environment::Local,
-        target,
+        target: target.into(),
         read_only: true,
         critical: true,
         history: false,
+        allow_plain: false,
         team: None,
     }
 }

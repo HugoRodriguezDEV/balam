@@ -15,11 +15,15 @@ export type Target =
   | ({ engine: 'postgres' | 'mysql' | 'mssql' } & Server)
   | { engine: 'sqlite'; path: string }
 export type Engine = Target['engine']
+/** Motores sin SQL: tienen su propia vista, y los componentes SQL no los aceptan. */
+export type NoSqlTarget = { engine: 'redis' } & Server
+export type Place = Target | NoSqlTarget
+export type Kind = Place['engine']
 export type SharedProfile = {
   id: string
   name: string
   environment: Environment
-  engine: Engine
+  engine: Kind
   host: string
   port: number
   database: string
@@ -28,16 +32,20 @@ export type SharedProfile = {
   read_only: boolean
   critical: boolean
 }
-export type Profile = {
+export type AnyProfile = {
   id: string
   name: string
   environment: Environment
-  target: Target
+  target: Place
   read_only: boolean
   critical: boolean
   history: boolean
+  allow_plain: boolean
   team: SharedProfile | null
 }
+export type Profile = AnyProfile & { target: Target }
+export type RedisProfile = AnyProfile & { target: NoSqlTarget }
+export const isRedis = (p: AnyProfile): p is RedisProfile => p.target.engine === 'redis'
 export type Change = { shared: SharedProfile; is_new: boolean; server_changed: boolean; weakens: boolean }
 export type Team = { path: string | null; changes: Change[]; error: string | null }
 export type Connection =
@@ -188,9 +196,9 @@ export const explain = (sql: string, actual: boolean, confirmation: Confirmation
   invoke<Explained>('explain', { sql, actual, confirmation })
 export const saveDiagram = (bytes: Uint8Array) => invoke<boolean>('save_diagram', bytes)
 
-export const listProfiles = () => invoke<Profile[]>('profiles')
-export const saveProfile = (profile: Profile, password: string | null, sshSecret: string | null) =>
-  invoke<{ profile: Profile; warning: string | null }>('save_profile', { profile, password, sshSecret })
+export const listProfiles = () => invoke<AnyProfile[]>('profiles')
+export const saveProfile = (profile: AnyProfile, password: string | null, sshSecret: string | null) =>
+  invoke<{ profile: AnyProfile; warning: string | null }>('save_profile', { profile, password, sshSecret })
 export const deleteProfile = (id: string) => {
   // Lo acomodado en sus diagramas tampoco debe quedarse.
   for (const key of Object.keys(localStorage)) if (key.startsWith(`balam.diagram.${id}.`)) localStorage.removeItem(key)
@@ -200,7 +208,7 @@ export const connect = (id: string, password: string | null, sshSecret: string |
   invoke<Connection>('connect', { id, password, sshSecret })
 export const onPrompt = (handler: (asked: Asked) => void) => listen<Asked>('ssh-prompt', (e) => handler(e.payload))
 export const answerPrompt = (id: number, answers: string[] | null) => invoke<void>('answer_prompt', { id, answers })
-export const testConnection = (profile: Profile, password: string | null, sshSecret: string | null) =>
+export const testConnection = (profile: AnyProfile, password: string | null, sshSecret: string | null) =>
   invoke<Connection>('test_connection', { profile, password, sshSecret })
 export const disconnect = () => invoke<void>('disconnect')
 export const listTables = () => invoke<Table[]>('tables')
@@ -307,6 +315,33 @@ export const autoBackups = () => invoke<AutoStatus[]>('auto_backups')
 export const saveAutoBackup = (plan: AutoPlan) => invoke<void>('save_auto_backup', { plan })
 export const stopAutoBackup = (id: string) => invoke<void>('stop_auto_backup', { id })
 export const runAutoBackup = (id: string) => invoke<string>('run_auto_backup', { id })
+/** Texto, o bytes que no son texto en hexadecimal. */
+export type Bytes = string | { hex: string }
+export type RedisKey = { key: Bytes; kind: string; ttl: number | null }
+export type RedisContent = { kind: string; ttl: number | null; size: number; items: { at: Bytes | null; value: Bytes }[]; next: string | null; cut: boolean }
+export type RedisEdit =
+  | { type: 'set-string'; old: Bytes | null; value: Bytes }
+  | { type: 'set-field'; field: Bytes; old: Bytes | null; value: Bytes }
+  | { type: 'delete-field'; field: Bytes }
+  | { type: 'set-at'; index: number; old: Bytes; value: Bytes }
+  | { type: 'push'; value: Bytes; front: boolean }
+  | { type: 'delete-at'; index: number; old: Bytes }
+  | { type: 'add' | 'remove' | 'unscore'; value: Bytes }
+  | { type: 'score'; value: Bytes; score: number }
+  | { type: 'add-entry'; fields: [Bytes, Bytes][] }
+  | { type: 'delete-entry'; id: string }
+  | { type: 'ttl'; ms: number | null }
+  | { type: 'delete-key' }
+export const redisDatabases = () => invoke<[number, number][]>('redis_databases')
+export const redisSelect = (db: number) => invoke<void>('redis_select', { db })
+export const redisName = () => invoke<string>('redis_name')
+export const redisKeys = (pattern: string, cursor: string) => invoke<{ keys: RedisKey[]; cursor: string }>('redis_keys', { pattern, cursor })
+export const redisRead = (key: Bytes, from: string | null) => invoke<RedisContent>('redis_read', { key, from })
+export const redisEdit = (key: Bytes, edit: RedisEdit, confirmation: Confirmation | null) =>
+  invoke<{ status: 'done' } | Question>('redis_edit', { key, edit, confirmation })
+export const redisAllowWrites = (typed: string) => invoke<void>('redis_allow_writes', { typed })
+export const redisRun = (line: string, confirmation: Confirmation | null) =>
+  invoke<{ status: 'answer'; text: string } | Question>('redis_run', { line, confirmation })
 export type Principal = { name: string; host: string | null; role: boolean; admin: boolean; member_of: string[]; mine: boolean; system: boolean }
 export type Access = { object: string; privilege: string; origin: string; denied: boolean }
 export type Scope = { on: 'database' } | { on: 'schema'; schema: string } | { on: 'table'; table: { schema: string; name: string } }
@@ -357,7 +392,7 @@ export const getTeam = () => invoke<Team>('team')
 export const setTeamFile = (path: string | null) => invoke<void>('set_team_file', { path })
 export const applyChange = (shared: SharedProfile) => invoke<void>('apply_change', { shared })
 
-export const ENGINES: Record<Engine, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', mssql: 'SQL Server', sqlite: 'SQLite' }
+export const ENGINES: Record<Kind, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', mssql: 'SQL Server', sqlite: 'SQLite', redis: 'Redis' }
 export const TLS_MODES: Record<TlsMode, string> = {
   disabled: 'Desactivado',
   preferred: 'Preferido: cifra si el servidor puede',
@@ -368,7 +403,7 @@ export const TLS_MODES: Record<TlsMode, string> = {
 const TLS_ORDER = Object.keys(TLS_MODES) as TlsMode[]
 export const weakerTls = (a: TlsMode, b: TlsMode) => TLS_ORDER.indexOf(a) < TLS_ORDER.indexOf(b)
 
-export const describeTarget = (t: Target) =>
+export const describeTarget = (t: Place) =>
   t.engine === 'sqlite' ? t.path : `${t.database} en ${t.host}:${t.port}`
 /** Igual que `Target::database_name` en el núcleo, que es quien decide. */
 export const databaseName = (t: Target) => (t.engine === 'sqlite' ? t.path.split(/[\\/]/).pop()! : t.database)

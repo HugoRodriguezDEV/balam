@@ -11,8 +11,8 @@ use std::{
 };
 
 use balam_core::{
-    Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction, auto,
-    backup,
+    Canceller, Confirmation, Engine, Execution, Guard, Link, NoSql, Place, QueryResult, Server,
+    Session, Transaction, auto, backup,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
     compare::{self, Comparison},
     copy::{self, Copied},
@@ -27,6 +27,7 @@ use balam_core::{
     library::{Entry, Favorite, Library, NewEntry, Outcome},
     monitor::{Activity, Memory, Snapshot, Stop},
     profiles::{Environment, Keychain, Profile, Store},
+    redis_db::{self, RedisSession},
     schema::{ForeignKey, TableSchema},
     sharing::{self, Change, SharedProfile},
     ssh::{Prompt, Prompter},
@@ -76,6 +77,35 @@ fn answer_prompt(id: u64, answers: Option<Vec<String>>, prompts: State<'_, Promp
     }
 }
 
+async fn open_redis(
+    app: &AppHandle,
+    store: &State<'_, Profiles>,
+    profile: &Profile,
+    server: &Server,
+    password: &str,
+    ssh_secret: Option<String>,
+    guard: Guard,
+) -> Reply<RedisSession> {
+    profile.check_exposure().map_err(text)?;
+    let secret = ssh_secret_of(store, profile, ssh_secret).await;
+    RedisSession::open(server, password, secret.as_deref(), &prompter(app), guard)
+        .await
+        .map_err(text)
+}
+
+async fn ssh_secret_of(
+    store: &State<'_, Profiles>,
+    profile: &Profile,
+    typed: Option<String>,
+) -> Option<String> {
+    if typed.is_some() {
+        return typed;
+    }
+    let wanted = profile.clone();
+    let saved = with_store(store, move |s| s.ssh_secret(&wanted)).await;
+    saved.unwrap_or(None)
+}
+
 /// Abre el túnel, si el perfil lo usa, y la sesión. Sin secreto SSH guardado se pregunta.
 async fn open_session(
     app: &AppHandle,
@@ -85,14 +115,9 @@ async fn open_session(
     ssh_secret: Option<String>,
     guard: Guard,
 ) -> Reply<Session> {
-    let wanted = profile.clone();
-    let secret = match ssh_secret {
-        Some(s) => Some(s),
-        None => with_store(store, move |s| s.ssh_secret(&wanted))
-            .await
-            .unwrap_or(None),
-    };
-    let link = Link::open(&profile.target, password, secret.as_deref(), &prompter(app))
+    let secret = ssh_secret_of(store, profile, ssh_secret).await;
+    let target = profile.target.sql().map_err(text)?;
+    let link = Link::open(target, password, secret.as_deref(), &prompter(app))
         .await
         .map_err(text)?;
     Session::open(&link, guard).await.map_err(text)
@@ -103,6 +128,8 @@ async fn open_session(
 #[derive(Default)]
 struct Current {
     session: Mutex<Option<Session>>,
+    /// En vez de `session`, cuando el perfil es de Redis.
+    redis: Mutex<Option<RedisSession>>,
     canceller: StdMutex<Option<Arc<Canceller>>>,
     cancelled: AtomicBool,
     catalog: Mutex<Option<Catalog>>,
@@ -263,6 +290,87 @@ fn stop_auto(id: &str) -> Reply<()> {
     auto::forget(&config, id).map_err(text)
 }
 
+macro_rules! redis {
+    ($current:expr, $s:ident => $work:expr) => {{
+        let mut guard = $current.redis.lock().await;
+        let $s = guard.as_mut().ok_or(NOT_CONNECTED)?;
+        $work.map_err(text)
+    }};
+}
+
+#[tauri::command]
+async fn redis_databases(current: State<'_, Current>) -> Reply<Vec<(i64, i64)>> {
+    redis!(current, s => s.databases().await)
+}
+
+#[tauri::command]
+async fn redis_select(db: i64, current: State<'_, Current>) -> Reply<()> {
+    redis!(current, s => s.select(db).await)
+}
+
+/// El nombre que hay que escribir para permitir escrituras.
+#[tauri::command]
+async fn redis_name(current: State<'_, Current>) -> Reply<String> {
+    redis!(current, s => Ok::<_, balam_core::Error>(s.name()))
+}
+
+#[tauri::command]
+async fn redis_keys(
+    pattern: String,
+    cursor: String,
+    current: State<'_, Current>,
+) -> Reply<redis_db::Keys> {
+    redis!(current, s => s.keys(&pattern, &cursor).await)
+}
+
+#[tauri::command]
+async fn redis_read(
+    key: redis_db::Bytes,
+    from: Option<String>,
+    current: State<'_, Current>,
+) -> Reply<redis_db::Content> {
+    redis!(current, s => s.read(&key, from.as_deref()).await)
+}
+
+#[tauri::command]
+async fn redis_edit(
+    key: redis_db::Bytes,
+    edit: redis_db::Edit,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<redis_db::Edited> {
+    redis!(current, s => s.edit(&key, &edit, confirmation.as_ref()).await)
+}
+
+#[tauri::command]
+async fn redis_allow_writes(typed: String, current: State<'_, Current>) -> Reply<()> {
+    redis!(current, s => s.allow_writes(&typed))
+}
+
+#[tauri::command]
+async fn redis_run(
+    line: String,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+    shelf: State<'_, Shelf>,
+) -> Reply<redis_db::Reply> {
+    let started = Instant::now();
+    let result = {
+        let mut guard = current.redis.lock().await;
+        let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+        session.run(&line, confirmation.as_ref()).await
+    };
+    let outcome = match &result {
+        Ok(redis_db::Reply::Question(_)) => None,
+        Err(balam_core::Error::ReadOnly | balam_core::Error::WrongName) => None,
+        Ok(_) => Some(Outcome::Ok),
+        Err(_) => Some(Outcome::Error),
+    };
+    let ms = started.elapsed().as_millis() as i64;
+    record(&current, &shelf, &line, None, ms, outcome).await;
+    result.map_err(text)
+}
+
 #[tauri::command]
 async fn auto_backups() -> Reply<Vec<auto::Status>> {
     auto::statuses(&config_dir()?, auto::now()).map_err(text)
@@ -358,6 +466,15 @@ async fn find_password(
     }
 }
 
+fn title(profile: &Profile) -> String {
+    let environment = match profile.environment {
+        Environment::Local => "Local",
+        Environment::Staging => "Pruebas",
+        Environment::Production => "PRODUCCIÓN",
+    };
+    format!("{environment} · {} · Balam", profile.name)
+}
+
 /// Abre un perfil guardado: las protecciones salen del disco, no de la interfaz.
 #[tauri::command]
 async fn connect(
@@ -377,14 +494,18 @@ async fn connect(
         Err(reason) => return Ok(Connection::NeedsPassword { reason }),
     };
     let guard = profile.guard();
+    if let Place::NoSql(NoSql::Redis(server)) = &profile.target {
+        let session =
+            open_redis(&app, &store, &profile, server, &password, ssh_secret, guard).await?;
+        let encrypted = Some(session.encrypted());
+        let _ = window.set_title(&title(&profile));
+        *current.profile.lock().unwrap() = Some(profile);
+        *current.redis.lock().await = Some(session);
+        return Ok(Connection::Connected { encrypted });
+    }
     let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
     let encrypted = session.encrypted().await.map_err(text)?;
-    let environment = match profile.environment {
-        Environment::Local => "Local",
-        Environment::Staging => "Pruebas",
-        Environment::Production => "PRODUCCIÓN",
-    };
-    let _ = window.set_title(&format!("{environment} · {} · Balam", profile.name));
+    let _ = window.set_title(&title(&profile));
     current.adopt(&session).await?;
     *current.profile.lock().unwrap() = Some(profile);
     *current.session.lock().await = Some(session);
@@ -408,6 +529,12 @@ async fn test_connection(
         read_only: true,
         critical: true,
     };
+    if let Place::NoSql(NoSql::Redis(server)) = &profile.target {
+        let session =
+            open_redis(&app, &store, &profile, server, &password, ssh_secret, guard).await?;
+        let encrypted = Some(session.encrypted());
+        return Ok(Connection::Connected { encrypted });
+    }
     let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
     let encrypted = session.encrypted().await.map_err(text)?;
     let _ = session.close().await;
@@ -419,6 +546,7 @@ async fn disconnect(window: WebviewWindow, current: State<'_, Current>) -> Reply
     let _ = window.set_title("Balam");
     current.canceller.lock().unwrap().take();
     current.profile.lock().unwrap().take();
+    current.redis.lock().await.take();
     if let Some(catalog) = current.catalog.lock().await.take() {
         let _ = catalog.close().await;
     }
@@ -465,6 +593,33 @@ async fn use_database(name: String, current: State<'_, Current>) -> Reply<()> {
     current.adopt(session).await
 }
 
+async fn record(
+    current: &State<'_, Current>,
+    shelf: &State<'_, Shelf>,
+    sql: &str,
+    engine: Option<Engine>,
+    ms: i64,
+    outcome: Option<Outcome>,
+) {
+    let profile = current.profile.lock().unwrap().clone();
+    if let (Some(outcome), Some(profile)) = (outcome, profile.filter(|p| p.history))
+        && let Some(library) = shelf.lock().await.as_mut()
+    {
+        // Un historial que falla no debe ocultar el resultado de la consulta.
+        let _ = library
+            .record(NewEntry {
+                sql,
+                engine,
+                profile_id: &profile.id,
+                profile: &profile.name,
+                environment: profile.environment,
+                ms,
+                outcome,
+            })
+            .await;
+    }
+}
+
 #[tauri::command]
 async fn execute(
     sql: String,
@@ -489,23 +644,7 @@ async fn execute(
         Ok(_) => Some(Outcome::Ok),
         Err(_) => Some(Outcome::Error),
     };
-    let profile = current.profile.lock().unwrap().clone();
-    if let (Some(outcome), Some(profile)) = (outcome, profile.filter(|p| p.history))
-        && let Some(library) = shelf.lock().await.as_mut()
-    {
-        // Un historial que falla no debe ocultar el resultado de la consulta.
-        let _ = library
-            .record(NewEntry {
-                sql: &sql,
-                engine,
-                profile_id: &profile.id,
-                profile: &profile.name,
-                environment: profile.environment,
-                ms,
-                outcome,
-            })
-            .await;
-    }
+    record(&current, &shelf, &sql, Some(engine), ms, outcome).await;
     match result {
         Err(e @ (balam_core::Error::CancelledWithReset | balam_core::Error::Lost)) => Err(text(e)),
         Err(_) if cancelled => Err("Consulta cancelada.".into()),
@@ -1306,6 +1445,14 @@ fn main() {
             jobs,
             job_runs,
             change_job,
+            redis_databases,
+            redis_select,
+            redis_name,
+            redis_keys,
+            redis_read,
+            redis_edit,
+            redis_allow_writes,
+            redis_run,
             auto_backups,
             save_auto_backup,
             stop_auto_backup,

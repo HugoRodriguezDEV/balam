@@ -33,7 +33,7 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 1.6a | PostgreSQL, MySQL/MariaDB y SQLite | 2 | ✅ |
 | 1.6b | SQL Server | 4 | ✅ con excepciones escritas |
 | 1.6c | MongoDB | 7 | ❌ |
-| 1.6d | Redis | 7 | ❌ |
+| 1.6d | Redis | 7 | ✅; lo común con MongoDB sigue abierto |
 | 2.1a | Explorar bases, tablas y vistas | 3 | ✅ |
 | 2.1b | Explorar procedimientos y funciones | 3 | ✅ |
 | 2.2a | Diagrama entidad-relación | 5 | ✅ |

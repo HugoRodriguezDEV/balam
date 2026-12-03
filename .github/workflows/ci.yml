@@ -42,6 +42,7 @@ jobs:
       - run: scripts/ssh-server.sh start "$RUNNER_TEMP/ssh"
       - run: scripts/sqlserver.sh start "$RUNNER_TEMP/tls"
       - run: scripts/supabase-db.sh start
+      - run: scripts/redis-server.sh start "$RUNNER_TEMP/tls"
       - name: Herramientas de respaldo, y permiso para crear bases de prueba
         run: |
           scripts/db-tools.sh "$RUNNER_TEMP/tools"
@@ -65,6 +66,7 @@ jobs:
           BALAM_TEST_SSH_AGENT: 1
           BALAM_TEST_MSSQL_PORT: 51433
           BALAM_TEST_SUPABASE_PORT: 55433
+          BALAM_TEST_REDIS: ${{ runner.temp }}/tls
           BALAM_TEST_TOOLS: ${{ runner.temp }}/tools
           BALAM_TEST_KEYCHAIN: 1
       - name: Base accesible solo por VPN, que se corta sin avisar

@@ -609,7 +609,7 @@ async fn library() {
     }
     let entry = |sql: &'static str, environment| NewEntry {
         sql,
-        engine: Engine::Postgres,
+        engine: Some(Engine::Postgres),
         profile_id: "p1",
         profile: "Selva",
         environment,

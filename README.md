@@ -32,6 +32,7 @@
 - **Respaldo diario automático** con el programador del sistema (systemd, launchd o Task Scheduler), o a mano con `balam backup --profile <nombre>`. Guarda los últimos por cantidad o días, nunca borra el más nuevo, y un fallo se ve al abrir Balam. Solo se ha probado en Linux.
 - **Usuarios y permisos** en PostgreSQL, MySQL/MariaDB y SQL Server: crear usuarios y roles, dar y quitar lectura, escritura o administración viendo el SQL, y ver qué puede hacer cada quien y de dónde le viene. Quitarte permisos a ti mismo exige escribir tu nombre.
 - **Llama Edge Functions de Supabase con horario** usando `pg_cron` y `pg_net`; la llave va a Vault y no aparece en la vista previa.
+- **Redis** (6 o posterior) en su propia vista: busca llaves con `SCAN`, ve y edita cada tipo sin perder el vencimiento, y una consola que clasifica cada comando. Redis no tiene sesión de solo lectura: además del bloqueo de Balam, usa un usuario con permisos de lectura.
 - **Actividad del servidor**: conexiones, quién bloquea a quién y memoria, con lo que cada motor informa. Detener otra sesión siempre se confirma y comprueba que siga siendo la misma. SQL Server solo permite cerrar la conexión.
 
 ## Tus datos
@@ -63,7 +64,7 @@ npm run tauri build   # genera los instaladores
 cargo test            # prueba el núcleo; no necesita los requisitos de Tauri
 ```
 
-Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servidores, define `BALAM_TEST_PG_PORT` y `BALAM_TEST_MYSQL_PORT` con usuario, contraseña y base `balam`. Las pruebas crean y borran sus propias tablas. Para TLS, usa `scripts/tls-servers.sh start <carpeta>` y define `BALAM_TEST_TLS_DIR` con esa carpeta. `scripts/ssh-server.sh`, `scripts/sqlserver.sh` y `scripts/vpn-test.sh` preparan lo necesario para SSH, SQL Server y VPN; cada uno explica su uso. Las variables están en el [flujo de CI](.github/workflows/ci.yml).
+Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servidores, define `BALAM_TEST_PG_PORT` y `BALAM_TEST_MYSQL_PORT` con usuario, contraseña y base `balam`. Las pruebas crean y borran sus propias tablas. Para TLS, usa `scripts/tls-servers.sh start <carpeta>` y define `BALAM_TEST_TLS_DIR` con esa carpeta. `scripts/ssh-server.sh`, `scripts/sqlserver.sh`, `scripts/redis-server.sh` y `scripts/vpn-test.sh` preparan lo necesario para SSH, SQL Server, Redis y VPN; cada uno explica su uso. Las variables están en el [flujo de CI](.github/workflows/ci.yml).
 
 | Carpeta | Contenido |
 |---|---|

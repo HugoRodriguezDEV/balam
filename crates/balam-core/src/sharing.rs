@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Engine, Error, Result, Server, Target, Tls, TlsMode, default_timeout,
+    Error, Kind, NoSql, Place, Result, Server, Target, Tls, TlsMode, default_timeout,
     profiles::{Environment, Profile, Store},
 };
 
@@ -14,7 +14,7 @@ pub struct SharedProfile {
     pub id: String,
     pub name: String,
     pub environment: Environment,
-    pub engine: Engine,
+    pub engine: Kind,
     pub host: String,
     pub port: u16,
     pub database: String,
@@ -62,7 +62,7 @@ fn to_shared(p: &Profile) -> Option<SharedProfile> {
         id: p.id.clone(),
         name: p.name.clone(),
         environment: p.environment,
-        engine: p.target.engine(),
+        engine: p.target.kind(),
         host: s.host.clone(),
         port: s.port,
         database: s.database.clone(),
@@ -81,7 +81,7 @@ pub fn changes(store: &Store, text: &str) -> Result<Vec<Change>> {
             "El archivo es de una versión más nueva de Balam.".into(),
         ));
     }
-    if file.profiles.iter().any(|p| p.engine == Engine::Sqlite) {
+    if file.profiles.iter().any(|p| p.engine == Kind::Sqlite) {
         return Err(Error::Other(
             "Un perfil de equipo no puede abrir archivos locales.".into(),
         ));
@@ -95,7 +95,7 @@ pub fn changes(store: &Store, text: &str) -> Result<Vec<Change>> {
                 return None;
             }
             let server_changed = local.is_some_and(|l| {
-                l.target.engine() != shared.engine
+                l.target.kind() != shared.engine
                     || l.target
                         .server()
                         .is_none_or(|s| s.host != shared.host || s.port != shared.port)
@@ -124,6 +124,13 @@ fn weakens(local: &Profile, shared: &SharedProfile) -> bool {
 /// Aplica un cambio ya aceptado por el usuario. Conserva su usuario y sus certificados.
 pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
     let history = store.get(&shared.id).is_none_or(|p| p.history);
+    // Es una decisión personal: un archivo del equipo no la toma ni la conserva en otro servidor.
+    let allow_plain = store.get(&shared.id).is_some_and(|p| {
+        p.allow_plain
+            && p.target
+                .server()
+                .is_some_and(|s| s.host == shared.host && s.port == shared.port)
+    });
     let old = store
         .get(&shared.id)
         .and_then(|p| p.target.server().cloned());
@@ -141,10 +148,11 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
         },
     };
     let target = match shared.engine {
-        Engine::Postgres => Target::Postgres(server),
-        Engine::Mysql => Target::Mysql(server),
-        Engine::Mssql => Target::Mssql(server),
-        Engine::Sqlite => {
+        Kind::Postgres => Target::Postgres(server).into(),
+        Kind::Mysql => Target::Mysql(server).into(),
+        Kind::Mssql => Target::Mssql(server).into(),
+        Kind::Redis => Place::NoSql(NoSql::Redis(server)),
+        Kind::Sqlite => {
             return Err(Error::Other(
                 "Un perfil de equipo no puede abrir archivos locales.".into(),
             ));
@@ -160,6 +168,7 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
                 read_only: shared.read_only,
                 critical: shared.critical,
                 history,
+                allow_plain,
                 team: Some(shared),
             },
             None,
