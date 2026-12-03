@@ -22,6 +22,7 @@ pub mod schema;
 pub mod session;
 pub mod sharing;
 pub mod ssh;
+pub mod users;
 
 use serde::{Deserialize, Serialize};
 

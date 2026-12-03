@@ -301,6 +301,20 @@ export const changeJob = (change: JobChange, confirmation: Confirmation | null) 
 export const edgeStatus = () => invoke<EdgeStatus>('edge_status')
 export const edgeResponses = () => invoke<EdgeResponse[]>('edge_responses')
 export const scheduleCall = (call: EdgeCall, confirmation: Confirmation | null) => invoke<{ status: 'done' } | Question>('schedule_call', { call, confirmation })
+export type Principal = { name: string; host: string | null; role: boolean; admin: boolean; member_of: string[]; mine: boolean; system: boolean }
+export type Access = { object: string; privilege: string; origin: string; denied: boolean }
+export type Scope = { on: 'database' } | { on: 'schema'; schema: string } | { on: 'table'; table: { schema: string; name: string } }
+export type Level = 'read' | 'write' | 'admin'
+export type UserChange =
+  | { type: 'create'; name: string; host: string; role: boolean; password: string }
+  | { type: 'password'; who: Principal; password: string }
+  | { type: 'drop'; who: Principal }
+  | { type: 'member'; who: Principal; role: Principal; grant: boolean }
+  | { type: 'access'; who: Principal; scope: Scope; level: Level; grant: boolean }
+export const principals = () => invoke<{ list: Principal[]; notes: string[] }>('principals')
+export const userAccess = (who: Principal) => invoke<{ list: Access[]; notes: string[] }>('user_access', { who })
+export const changeUser = (change: UserChange, accepted: string, confirmation: Confirmation | null) =>
+  invoke<{ status: 'done' } | Question>('change_user', { change, accepted, confirmation })
 export type Activity = {
   id: number
   mark: string

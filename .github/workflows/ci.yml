@@ -22,6 +22,7 @@ jobs:
     env:
       BALAM_TEST_PG_PORT: 5432
       BALAM_TEST_MYSQL_PORT: 3306
+      BALAM_TEST_ADMIN: 1
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -45,7 +46,7 @@ jobs:
         run: |
           scripts/db-tools.sh "$RUNNER_TEMP/tools"
           scripts/db-tools.sh "$RUNNER_TEMP/tools8" postgres:17 mysql:8.4
-          docker run --rm --network host mariadb:11 mariadb -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%'"
+          docker run --rm --network host mariadb:11 mariadb -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%' WITH GRANT OPTION"
       - name: Pruebas, con un llavero desechable
         run: |
           dbus-run-session -- sh -ec '
@@ -73,8 +74,8 @@ jobs:
             -e MYSQL_ROOT_PASSWORD=balam -p 127.0.0.1:3308:3306 mysql:8.4 --log-bin-trust-function-creators=1
           # Por TCP: durante la preparación el servidor solo escucha en el socket.
           for _ in $(seq 60); do docker exec my8 mysql -h127.0.0.1 -ubalam -pbalam -e 'select 1' balam >/dev/null 2>&1 && break; sleep 2; done
-          docker exec my8 mysql -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%'"
-          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup --test transfer --test copy --test compare --test monitor --test jobs
+          docker exec my8 mysql -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%' WITH GRANT OPTION"
+          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup --test transfer --test copy --test compare --test monitor --test jobs --test users
         env:
           BALAM_TEST_MYSQL_PORT: 3308
           BALAM_TEST_TOOLS: ${{ runner.temp }}/tools8

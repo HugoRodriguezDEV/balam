@@ -108,11 +108,11 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 - [ ] Un fallo se ve al abrir Balam y como notificación, si el sistema lo permite.
 
 **4.5 Usuarios y permisos**
-- [ ] Crear, modificar y eliminar usuarios y roles; asignar roles.
-- [ ] Dar y quitar lectura, escritura y administración por base, esquema y tabla, viendo el `GRANT` o `REVOKE`.
-- [ ] Muestra permisos efectivos, incluidos los heredados y su origen.
-- [ ] Impide quitarse a uno mismo el acceso de administración sin una confirmación especial.
-- [ ] Las contraseñas nuevas no aparecen en la vista previa, el historial ni los logs de Balam.
+- [x] Crear, modificar y eliminar usuarios y roles; asignar roles.
+- [x] Dar y quitar lectura, escritura y administración por base, esquema y tabla, viendo el `GRANT` o `REVOKE`.
+- [x] Muestra permisos efectivos, incluidos los heredados y su origen.
+- [x] Impide quitarse a uno mismo el acceso de administración sin una confirmación especial.
+- [x] Las contraseñas nuevas no aparecen en la vista previa, el historial ni los logs de Balam.
 
 ## Requisitos P1
 - Respaldos cifrados y destino S3 compatible.

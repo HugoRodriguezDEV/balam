@@ -29,6 +29,7 @@ use balam_core::{
     schema::{ForeignKey, TableSchema},
     sharing::{self, Change, SharedProfile},
     ssh::{Prompt, Prompter},
+    users::{Effective, Principal, Principals, UserChange, UserDone},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -879,6 +880,26 @@ async fn change_job(
 }
 
 #[tauri::command]
+async fn principals(current: State<'_, Current>) -> Reply<Principals> {
+    catalog!(current, c => c.principals())
+}
+
+#[tauri::command]
+async fn user_access(who: Principal, current: State<'_, Current>) -> Reply<Effective> {
+    catalog!(current, c => c.access(&who))
+}
+
+#[tauri::command]
+async fn change_user(
+    change: UserChange,
+    accepted: String,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<UserDone> {
+    session!(current, s => s.change_user(&change, &accepted, confirmation.as_ref()).await)
+}
+
+#[tauri::command]
 async fn edge_status(current: State<'_, Current>) -> Reply<EdgeStatus> {
     catalog!(current, c => c.edge_status())
 }
@@ -1181,6 +1202,9 @@ fn main() {
             jobs,
             job_runs,
             change_job,
+            principals,
+            user_access,
+            change_user,
             edge_status,
             edge_responses,
             schedule_call,
