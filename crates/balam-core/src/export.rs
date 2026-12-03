@@ -11,6 +11,7 @@ use crate::{
     Engine, Error, Result, Risk, Session, TxState,
     catalog::{literal, quote},
     conn::{Conn, QueryResult, Raw, cell, watched},
+    copy::{is_identity, writable},
     ddl::{self, Change},
     grid::{PageRequest, TableRef, table_name},
     mssql::Item,
@@ -493,7 +494,7 @@ fn first_page(table: &TableRef) -> PageRequest {
 
 impl Session {
     /// Lectura consistente de varias tablas. SQL Server bloquea lo que va leyendo.
-    async fn freeze(&mut self) -> Result<()> {
+    pub(crate) async fn freeze(&mut self) -> Result<()> {
         if self.transaction().state != TxState::None {
             return Err(Error::Other(
                 "Termina la transacción abierta antes de exportar.".into(),
@@ -517,7 +518,7 @@ impl Session {
         Ok(())
     }
 
-    async fn thaw(&mut self) -> Result<()> {
+    pub(crate) async fn thaw(&mut self) -> Result<()> {
         let _ = self.conn.run("ROLLBACK").await;
         if self.target().engine() == Engine::Mssql {
             let _ = self
@@ -743,27 +744,10 @@ impl Session {
     ) -> Result<u64> {
         let e = self.target().engine();
         let described = self.describe(t).await?;
-        let identity = |c: &crate::schema::ColumnDef| {
-            c.generated
-                .as_ref()
-                .is_some_and(|g| g.to_uppercase().contains("IDENTITY"))
-        };
         // Lo calculado lo vuelve a calcular el servidor.
         let keep: Vec<_> = described
             .iter()
-            .filter(|c| {
-                m.columns
-                    .iter()
-                    .find(|d| d.name == c.name)
-                    .is_some_and(|d| {
-                        d.generated.is_none()
-                            || identity(d)
-                            || d.generated.as_ref().is_some_and(|g| {
-                                let g = g.to_uppercase();
-                                e == Engine::Mysql && g.contains("AUTO_INCREMENT")
-                            })
-                    })
-            })
+            .filter(|c| m.columns.iter().any(|d| d.name == c.name && writable(d)))
             .cloned()
             .collect();
         if keep.is_empty() {
@@ -778,7 +762,7 @@ impl Session {
                 _ => c.kind.clone(),
             })
             .collect();
-        let has_identity = m.columns.iter().any(identity);
+        let has_identity = m.columns.iter().any(is_identity);
         let name = table_name(t, e);
         // En SQLite y MySQL el script sirve en cualquier base: sin el nombre de la de origen.
         let target = match e {
@@ -802,24 +786,32 @@ impl Session {
             writeln!(out, "SET IDENTITY_INSERT {target} OFF;\nGO")?;
         }
         if e == Engine::Postgres {
-            for c in &m.columns {
-                let serial = c
-                    .default
-                    .as_ref()
-                    .is_some_and(|d| d.starts_with("nextval("));
-                if serial || identity(c) {
-                    let column = quote(&c.name, e);
-                    writeln!(
-                        out,
-                        "SELECT setval(pg_get_serial_sequence({}, {}), COALESCE((SELECT MAX({column}) FROM {target}), 0) + 1, false);",
-                        literal(&target, e),
-                        literal(&c.name, e),
-                    )?;
-                }
+            for sql in reset_sequences(&target, m) {
+                writeln!(out, "{sql};")?;
             }
         }
         Ok(rows)
     }
+}
+
+/// Las secuencias de PostgreSQL no avanzan cuando la fila trae su número.
+pub(crate) fn reset_sequences(table: &str, m: &crate::schema::TableSchema) -> Vec<String> {
+    let e = Engine::Postgres;
+    let own = |c: &&crate::schema::ColumnDef| {
+        is_identity(c)
+            || c.default
+                .as_ref()
+                .is_some_and(|d| d.starts_with("nextval("))
+    };
+    let sql = |c: &crate::schema::ColumnDef| {
+        let column = quote(&c.name, e);
+        format!(
+            "SELECT setval(pg_get_serial_sequence({}, {}), COALESCE((SELECT MAX({column}) FROM {table}), 0) + 1, false)",
+            literal(table, e),
+            literal(&c.name, e),
+        )
+    };
+    m.columns.iter().filter(own).map(sql).collect()
 }
 
 async fn write_query(conn: &mut Conn, sql: &str, format: Format, path: &Path) -> Result<u64> {

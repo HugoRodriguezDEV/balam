@@ -402,7 +402,9 @@ impl Session {
         if link.target.engine() != Engine::Sqlite {
             let version = self.conn.run("SELECT VERSION()").await?.rows;
             let version = version[0][0].clone().unwrap_or_default();
-            return dump(&link, options, &version, path).await;
+            let size = dump(&link, options, &version, path).await?;
+            self.backed_up |= options.content == Content::All && options.tables.is_empty();
+            return Ok(size);
         }
         if options.content != Content::All || !options.tables.is_empty() {
             return Err(other("En SQLite, el respaldo copia la base completa."));
@@ -419,6 +421,7 @@ impl Session {
         check(temp).await?;
         let size = std::fs::metadata(temp)?.len();
         output.commit(path)?;
+        self.backed_up = true;
         Ok(size)
     }
 
@@ -509,6 +512,7 @@ impl Session {
         }
         drop(running);
         result?;
+        self.backed_up = true;
         Ok(path)
     }
 

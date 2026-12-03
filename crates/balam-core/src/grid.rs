@@ -161,6 +161,7 @@ impl Stmt {
         macro_rules! each {
             ($c:expr) => {{
                 let mut stream = bound!(self).fetch($c);
+                let mut seen = 0u32;
                 while let Some(row) = stream.try_next().await? {
                     let mut cells = Vec::with_capacity(row.len());
                     for i in 0..row.len() {
@@ -171,6 +172,11 @@ impl Stmt {
                         }));
                     }
                     f(cells)?;
+                    // Deja que quien copia frene la lectura.
+                    seen += 1;
+                    if seen.is_multiple_of(500) {
+                        tokio::task::yield_now().await;
+                    }
                 }
             }};
         }
@@ -196,6 +202,13 @@ impl Stmt {
             sql: String::new(),
             params: Vec::new(),
             engine,
+        }
+    }
+
+    pub(crate) fn plain(sql: String, engine: Engine) -> Self {
+        Self {
+            sql,
+            ..Self::new(engine)
         }
     }
 
@@ -227,11 +240,16 @@ impl Stmt {
         columns: &[&GridColumn],
         rows: &[Vec<Option<String>>],
         e: Engine,
+        identity: bool,
     ) -> Self {
         let mut s = Self::new(e);
         let names: Vec<_> = columns.iter().map(|c| quote(&c.name, e)).collect();
+        let overriding = match e {
+            Engine::Postgres if identity => " OVERRIDING SYSTEM VALUE",
+            _ => "",
+        };
         s.push(&format!(
-            "INSERT INTO {} ({}) VALUES ",
+            "INSERT INTO {} ({}){overriding} VALUES ",
             table_name(t, e),
             names.join(", ")
         ));

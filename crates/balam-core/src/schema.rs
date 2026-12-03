@@ -152,6 +152,17 @@ fn yes(r: &Row, i: usize) -> bool {
 impl Catalog {
     /// Todas las tablas de la base actual, o solo una.
     pub async fn schema(&mut self, only: Option<(&str, &str)>) -> Result<Vec<TableSchema>> {
+        // PostgreSQL falla con XX000 si alguien borra una tabla mientras se lee el catálogo.
+        for _ in 0..4 {
+            match self.read_schema(only).await {
+                Err(e) if e.code().as_deref() == Some("XX000") => {}
+                result => return result,
+            }
+        }
+        self.read_schema(only).await
+    }
+
+    async fn read_schema(&mut self, only: Option<(&str, &str)>) -> Result<Vec<TableSchema>> {
         let e = self.engine();
         let [columns, keys, indexes] = match e {
             Engine::Postgres => PG,

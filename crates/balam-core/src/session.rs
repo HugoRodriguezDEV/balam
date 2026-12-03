@@ -66,6 +66,8 @@ pub struct Session {
     manual: bool,
     opened: Option<Instant>,
     state: TxState,
+    /// Hay un respaldo correcto de toda esta base, hecho en esta conexión.
+    pub(crate) backed_up: bool,
 }
 
 impl Session {
@@ -86,6 +88,7 @@ impl Session {
             manual: guard.critical && !guard.read_only,
             opened: None,
             state: TxState::None,
+            backed_up: false,
         })
     }
 
@@ -311,6 +314,7 @@ impl Session {
         // Conexión nueva: la actual se abrió en solo lectura también en el servidor.
         let fresh = Self::open(&self.conn.link, guard).await?;
         let old = std::mem::replace(self, fresh);
+        self.backed_up = old.backed_up;
         let _ = old.close().await;
         Ok(())
     }

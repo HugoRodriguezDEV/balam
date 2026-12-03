@@ -53,9 +53,9 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 4.1b | Comparar datos | 6 | ❌ |
 | 4.1c | Generar scripts de migración | 6 | ❌ |
 | 4.2a | Exportar resultados a CSV y JSON | 3 | ✅ |
-| 4.2b | Exportar e importar SQL, CSV, JSON y Excel | 6 | ❌ |
-| 4.2c | Respaldar y restaurar estructura o datos | 6 | ❌ |
-| 4.2d | Mover datos entre entornos | 6 | ❌ |
+| 4.2b | Exportar e importar SQL, CSV, JSON y Excel | 6 | ✅ |
+| 4.2c | Respaldar y restaurar estructura o datos | 6 | ✅ |
+| 4.2d | Mover datos entre entornos | 6 | ✅ |
 | 4.3a | Ver conexiones y consultas activas | 6 | ❌ |
 | 4.3b | Cancelar consultas | 3 | ✅ propias; las de otras sesiones, fase 6 |
 | 4.3c | Ver uso de memoria | 6 | ❌ |

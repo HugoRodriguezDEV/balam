@@ -213,7 +213,7 @@ function Import({ busy, readOnly, tables, attempt, ask, onChanged, onText, onToa
       if (!result) return
       setReport(result.done)
       await onChanged()
-      if (!result.done.rolled_back) onToast(`Importado: ${api.describeSize(result.done.inserted, 'fila', 'filas')}.`)
+      if (!result.done.rolled_back) onToast(`Importado: ${api.describeSize(result.done.inserted, 'fila', 'filas')}.${result.done.open ? ' Falta confirmar la transacción.' : ''}`)
     })
 
   return (

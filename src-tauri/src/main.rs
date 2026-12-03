@@ -13,6 +13,7 @@ use std::{
 use balam_core::{
     Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction, backup,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
+    copy::{self, Copied},
     ddl::{self, Change as SchemaChange, DdlPlan, SchemaApplied},
     explain::Explained,
     export::{self, Format},
@@ -99,6 +100,10 @@ struct Current {
     cancelled: AtomicBool,
     catalog: Mutex<Option<Catalog>>,
     profile: StdMutex<Option<Profile>>,
+    /// Otra conexión, solo para leer: el origen de una copia o de una comparación.
+    /// Siempre se toma después de `session`.
+    other: Mutex<Option<(Profile, Session)>>,
+    other_canceller: StdMutex<Option<Arc<Canceller>>>,
 }
 
 impl Current {
@@ -138,6 +143,7 @@ macro_rules! library {
     }};
 }
 
+const NO_OTHER: &str = "Elige y abre primero la otra conexión";
 const NOT_CONNECTED: &str = "No hay ninguna conexión abierta";
 
 fn text(e: impl ToString) -> String {
@@ -297,6 +303,9 @@ async fn disconnect(window: WebviewWindow, current: State<'_, Current>) -> Reply
     if let Some(catalog) = current.catalog.lock().await.take() {
         let _ = catalog.close().await;
     }
+    if let Some((_, other)) = current.other.lock().await.take() {
+        let _ = other.close().await;
+    }
     match current.session.lock().await.take() {
         Some(session) => session.close().await.map_err(text),
         None => Ok(()),
@@ -392,6 +401,11 @@ async fn cancel(current: State<'_, Current>) -> Reply<bool> {
         return Ok(false);
     };
     current.cancelled.store(true, Ordering::SeqCst);
+    // En una copia o comparación, la que está trabajando puede ser la otra conexión.
+    let other = current.other_canceller.lock().unwrap().clone();
+    if let Some(other) = other {
+        let _ = other.cancel().await;
+    }
     canceller.cancel().await.map_err(text)
 }
 
@@ -599,6 +613,95 @@ async fn restore_on_server(
     current: State<'_, Current>,
 ) -> Reply<Option<Execution>> {
     session!(current, s => s.restore_on_server(&path, &database, confirmation.as_ref()).await)
+}
+
+/// Abre otro perfil guardado, siempre en solo lectura.
+#[tauri::command]
+async fn connect_other(
+    id: String,
+    password: Option<String>,
+    ssh_secret: Option<String>,
+    app: AppHandle,
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<Connection> {
+    let profile = with_store(&store, move |s| Ok(s.get(&id).cloned()))
+        .await?
+        .ok_or("El perfil ya no existe")?;
+    let password = match find_password(&profile, password, &store).await {
+        Ok(p) => p,
+        Err(reason) => return Ok(Connection::NeedsPassword { reason }),
+    };
+    let guard = Guard {
+        read_only: true,
+        critical: true,
+    };
+    let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
+    let encrypted = session.encrypted().await.map_err(text)?;
+    *current.other_canceller.lock().unwrap() = Some(session.canceller());
+    let old = current.other.lock().await.replace((profile, session));
+    if let Some((_, old)) = old {
+        let _ = old.close().await;
+    }
+    Ok(Connection::Connected { encrypted })
+}
+
+#[tauri::command]
+async fn disconnect_other(current: State<'_, Current>) -> Reply<()> {
+    if let Some((_, other)) = current.other.lock().await.take() {
+        let _ = other.close().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn other_tables(current: State<'_, Current>) -> Reply<Vec<Table>> {
+    let guard = current.other.lock().await;
+    let (_, other) = guard.as_ref().ok_or(NO_OTHER)?;
+    let mut catalog = other.catalog().await.map_err(text)?;
+    let tables = catalog.tables().await.map_err(text);
+    let _ = catalog.close().await;
+    tables
+}
+
+fn is_production(current: &Current) -> bool {
+    let profile = current.profile.lock().unwrap();
+    profile
+        .as_ref()
+        .is_none_or(|p| p.environment == Environment::Production)
+}
+
+#[tauri::command]
+async fn plan_copy(
+    tables: Vec<TableRef>,
+    current: State<'_, Current>,
+) -> Reply<Vec<copy::TablePlan>> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let mut other = current.other.lock().await;
+    let (from, source) = other.as_mut().ok_or(NO_OTHER)?;
+    let protect = from.environment == Environment::Production && !is_production(&current);
+    session
+        .plan_copy(source, &tables, protect)
+        .await
+        .map_err(text)
+}
+
+#[tauri::command]
+async fn copy_data(
+    request: copy::Request,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Copied> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let mut other = current.other.lock().await;
+    let (_, source) = other.as_mut().ok_or(NO_OTHER)?;
+    let production = is_production(&current);
+    session
+        .copy_from(source, &request, production, confirmation.as_ref())
+        .await
+        .map_err(text)
 }
 
 #[tauri::command]
@@ -861,6 +964,11 @@ fn main() {
             restore,
             backup_on_server,
             restore_on_server,
+            connect_other,
+            disconnect_other,
+            other_tables,
+            plan_copy,
+            copy_data,
             schema,
             preview_schema,
             plan_schema,

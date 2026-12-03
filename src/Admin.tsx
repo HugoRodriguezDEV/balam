@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import * as api from './api'
+import { Copy } from './Copy'
 import { Icon } from './design/Icon'
 import type { IconName } from './design/icons'
 import { Transfer } from './Transfer'
@@ -18,12 +19,20 @@ export type AdminProps = {
   onClose: () => void
 }
 
-const SECTIONS: { id: string; label: string; icon: IconName; body: (p: AdminProps) => React.ReactNode }[] = [
+/** La otra conexión, ya abierta y en solo lectura. */
+export type Other = { profile: api.Profile; tables: api.Table[] }
+export type SectionProps = AdminProps & { other: Other | null; setOther: (o: Other | null) => void }
+
+const SECTIONS: { id: string; label: string; icon: IconName; body: (p: SectionProps) => React.ReactNode }[] = [
   { id: 'transfer', label: 'Respaldos y archivos', icon: 'backup', body: (p) => <Transfer {...p} /> },
+  { id: 'copy', label: 'Copiar entre entornos', icon: 'copy', body: (p) => <Copy {...p} /> },
 ]
 
 export function Admin(props: AdminProps) {
   const [section, setSection] = useState(SECTIONS[0].id)
+  const [other, setOther] = useState<Other | null>(null)
+  // Al cerrar la pestaña no debe quedar una conexión abierta de más.
+  useEffect(() => () => void api.disconnectOther(), [])
   return (
     <div className="admin" hidden={props.hidden}>
       <div className="grid-bar">
@@ -33,7 +42,7 @@ export function Admin(props: AdminProps) {
         <span className="push" />
         <button onClick={props.onClose}><Icon name="close" />Cerrar</button>
       </div>
-      <div className="admin-body" tabIndex={0}>{SECTIONS.find((s) => s.id === section)!.body(props)}</div>
+      <div className="admin-body" tabIndex={0}>{SECTIONS.find((s) => s.id === section)!.body({ ...props, other, setOther })}</div>
     </div>
   )
 }

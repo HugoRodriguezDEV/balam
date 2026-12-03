@@ -45,10 +45,10 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 - [x] Los archivos se crean con permisos solo para el usuario; el cifrado es P1.
 
 **4.2d Mover datos entre entornos**
-- [ ] Elegir origen y destino, ambos con su etiqueta de entorno siempre visible.
-- [ ] Con producción como destino, exige un respaldo previo correcto o una renuncia explícita escrita.
-- [ ] De producción a local, excluye o enmascara por omisión las columnas que parecen personales (correo, teléfono, RFC, nombre, dirección). Copiarlas tal cual exige elegirlo columna por columna.
-- [ ] La detección por nombre puede fallar: antes de copiar se listan todas las columnas y qué pasará con cada una.
+- [x] Elegir origen y destino, ambos con su etiqueta de entorno siempre visible.
+- [x] Con producción como destino, exige un respaldo previo correcto o una renuncia explícita escrita.
+- [x] De producción a local, excluye o enmascara por omisión las columnas que parecen personales (correo, teléfono, RFC, nombre, dirección). Copiarlas tal cual exige elegirlo columna por columna.
+- [x] La detección por nombre puede fallar: antes de copiar se listan todas las columnas y qué pasará con cada una.
 
 ### 6.2 Monitoreo
 

@@ -23,7 +23,7 @@ use crate::{
     session::begin,
 };
 
-type Row = Vec<Option<String>>;
+pub(crate) type Row = Vec<Option<String>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "format", rename_all = "lowercase")]
@@ -73,6 +73,8 @@ pub struct Report {
     pub examples: Vec<Rejected>,
     /// No se guardó nada.
     pub rolled_back: bool,
+    /// Falta confirmar la transacción.
+    pub open: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -356,7 +358,7 @@ pub fn preview(path: &Path, source: &Source) -> Result<Preview> {
 }
 
 /// Cuántas filas caben en una inserción sin pasar el límite de parámetros del motor.
-fn batch(e: Engine, columns: usize) -> usize {
+pub(crate) fn batch(e: Engine, columns: usize) -> usize {
     let limit = match e {
         Engine::Postgres | Engine::Mysql => 60_000,
         Engine::Mssql => 2_000,
@@ -387,7 +389,7 @@ fn points(e: Engine) -> Points {
 }
 
 /// Inserta, o deja la transacción como estaba. `Ok(Some)`: el servidor rechazó los datos.
-async fn attempt(conn: &mut Conn, s: &Stmt, e: Engine) -> Result<Option<String>> {
+pub(crate) async fn attempt(conn: &mut Conn, s: &Stmt, e: Engine) -> Result<Option<String>> {
     let p = points(e);
     conn.run(p.save).await?;
     match execute(conn, s).await {
@@ -544,12 +546,13 @@ impl Session {
                     (rows.into_iter().enumerate().collect(), vec![])
                 };
                 let (places, rows): (Vec<usize>, Vec<Row>) = rows.into_iter().unzip();
-                let all = Stmt::insert(&q.table, &columns, &rows, e);
+                let all = Stmt::insert(&q.table, &columns, &rows, e, false);
                 if rows.is_empty() || attempt(&mut self.conn, &all, e).await?.is_none() {
                     report.inserted += rows.len() as u64;
                 } else {
                     for (i, row) in places.into_iter().zip(&rows) {
-                        let one = Stmt::insert(&q.table, &columns, std::slice::from_ref(row), e);
+                        let one =
+                            Stmt::insert(&q.table, &columns, std::slice::from_ref(row), e, false);
                         match attempt(&mut self.conn, &one, e).await? {
                             Some(error) => bad.push((i, error)),
                             None => report.inserted += 1,
@@ -589,6 +592,8 @@ impl Session {
             report.inserted = 0;
             // Con la conexión perdida no hay nada que revertir: lo hace el servidor.
             let _ = self.conn.run("ROLLBACK").await;
+        } else if self.transaction().manual {
+            report.open = true;
         } else if let Err(e) = self.conn.run("COMMIT").await {
             let _ = self.probe().await;
             return Err(e);
