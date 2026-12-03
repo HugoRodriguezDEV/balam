@@ -66,6 +66,9 @@ pub enum Error {
     WrongName,
     #[error("{0}")]
     Other(String),
+    /// SQL Server eligió esta sesión para romper un bloqueo mutuo (error 1205).
+    #[error("{0}")]
+    Deadlock(String),
     #[error("No se pudo leer o guardar el archivo: {0}")]
     Io(#[from] std::io::Error),
     #[error("El archivo no tiene el formato esperado: {0}")]

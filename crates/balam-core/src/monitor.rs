@@ -335,9 +335,11 @@ impl Catalog {
                     bytes: r[2].take().and_then(|b| b.parse().ok()),
                     value: r[1].take().unwrap_or_default(),
                 })),
-                Err(Error::Database(sqlx::Error::Database(_)) | Error::Other(_))
-                    if !missing.is_empty() =>
-                {
+                Err(
+                    Error::Database(sqlx::Error::Database(_))
+                    | Error::Other(_)
+                    | Error::Deadlock(_),
+                ) if !missing.is_empty() => {
                     out.notes.push(missing.to_owned());
                 }
                 Err(e) => return Err(e),

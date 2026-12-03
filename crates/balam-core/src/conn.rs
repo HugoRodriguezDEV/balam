@@ -477,7 +477,9 @@ impl Canceller {
     /// Tras cancelar, el error del servidor puede ser cualquier otro. Los de conexión se conservan.
     pub(crate) fn explain(&self, error: Error, text: &str) -> Error {
         match error {
-            Error::Database(sqlx::Error::Database(_)) | Error::Other(_) if self.cancelled() => {
+            Error::Database(sqlx::Error::Database(_)) | Error::Other(_) | Error::Deadlock(_)
+                if self.cancelled() =>
+            {
                 Error::Other(text.into())
             }
             error => error,

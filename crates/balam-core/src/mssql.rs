@@ -41,6 +41,7 @@ impl From<tiberius::error::Error> for Error {
             E::Io { kind, message } => {
                 Self::Database(sqlx::Error::Io(std::io::Error::new(kind, message)))
             }
+            E::Server(e) if e.code() == 1205 => Self::Deadlock(e.message().to_owned()),
             E::Server(e) => Self::Other(e.message().to_owned()),
             E::Tls(detail) => Self::Other(crate::describe_tls(&detail)),
             // Ya no se sabe en qué punto de la respuesta va: no se puede reutilizar.
