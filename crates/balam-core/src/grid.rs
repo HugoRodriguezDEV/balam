@@ -212,6 +212,13 @@ impl Stmt {
         }
     }
 
+    pub(crate) fn bound(sql: &str, params: &[&str], engine: Engine) -> Self {
+        Self {
+            params: params.iter().map(|p| Some((*p).to_owned())).collect(),
+            ..Self::plain(sql.to_owned(), engine)
+        }
+    }
+
     fn push(&mut self, sql: &str) -> &mut Self {
         self.sql.push_str(sql);
         self

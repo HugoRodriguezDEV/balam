@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Engine, Error, Result,
-    conn::{Conn, Link},
+    conn::{Conn, Link, QueryResult},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -99,14 +99,18 @@ impl Catalog {
     }
 
     pub(crate) async fn rows(&mut self, sql: &str) -> Result<Rows> {
+        Ok(self.table(sql).await?.rows)
+    }
+
+    pub(crate) async fn table(&mut self, sql: &str) -> Result<QueryResult> {
         match self.conn.fetch(sql, usize::MAX).await {
             // El servidor pudo cerrar esta conexión por inactividad. Solo hace lecturas, así que
             // abrir otra y repetir es seguro; la conexión del usuario nunca hace esto.
             Err(Error::Lost) => {
                 self.conn = Conn::connect(&self.conn.link, true).await?;
-                Ok(self.conn.fetch(sql, usize::MAX).await?.rows)
+                self.conn.fetch(sql, usize::MAX).await
             }
-            other => Ok(other?.rows),
+            other => other,
         }
     }
 

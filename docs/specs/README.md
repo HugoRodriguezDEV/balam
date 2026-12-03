@@ -60,9 +60,9 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 4.3b | Cancelar consultas | 3 | ✅ |
 | 4.3c | Ver uso de memoria | 6 | ✅ |
 | 4.3d | Ver bloqueos (locks) | 6 | ✅ |
-| 4.4a | Tareas programadas en el servidor | 6 | ❌ |
+| 4.4a | Tareas programadas en el servidor | 6 | ✅ |
 | 4.4b | Respaldos automáticos | 6 | ❌ |
-| 4.4c | Llamar Edge Functions con horario | 6 | ❌ |
+| 4.4c | Llamar Edge Functions con horario | 6 | ✅ |
 | 4.5 | Usuarios, roles y permisos granulares | 6 | ❌ |
 | 5.1 | Conectar un proyecto de Supabase | 8 | ❌ |
 | 5.2 | Ver Edge Functions | 8 | ❌ |

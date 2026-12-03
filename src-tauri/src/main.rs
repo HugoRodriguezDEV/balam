@@ -17,10 +17,12 @@ use balam_core::{
     copy::{self, Copied},
     data::{CellPair, Chosen, ColumnRef, Privacy, TableData},
     ddl::{self, Change as SchemaChange, DdlPlan, SchemaApplied},
+    edge::{EdgeCall, EdgeStatus, Response},
     explain::Explained,
     export::{self, Format},
     grid::{Applied, Edit, Page, PageRequest, TableRef},
     import::{self, Imported},
+    jobs::{Job, JobChange, JobDone, Jobs, Run},
     library::{Entry, Favorite, Library, NewEntry, Outcome},
     monitor::{Activity, Memory, Snapshot, Stop},
     profiles::{Environment, Keychain, Profile, Store},
@@ -857,6 +859,44 @@ async fn memory(current: State<'_, Current>) -> Reply<Memory> {
     catalog!(current, c => c.memory())
 }
 
+#[tauri::command]
+async fn jobs(current: State<'_, Current>) -> Reply<Jobs> {
+    catalog!(current, c => c.jobs())
+}
+
+#[tauri::command]
+async fn job_runs(job: Job, current: State<'_, Current>) -> Reply<Vec<Run>> {
+    catalog!(current, c => c.job_runs(&job))
+}
+
+#[tauri::command]
+async fn change_job(
+    change: JobChange,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<JobDone> {
+    session!(current, s => s.change_job(&change, confirmation.as_ref()).await)
+}
+
+#[tauri::command]
+async fn edge_status(current: State<'_, Current>) -> Reply<EdgeStatus> {
+    catalog!(current, c => c.edge_status())
+}
+
+#[tauri::command]
+async fn edge_responses(current: State<'_, Current>) -> Reply<Vec<Response>> {
+    catalog!(current, c => c.edge_responses())
+}
+
+#[tauri::command]
+async fn schedule_call(
+    call: EdgeCall,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<JobDone> {
+    session!(current, s => s.schedule_call(&call, confirmation.as_ref()).await)
+}
+
 /// Va por la conexión del explorador: la propia puede ser justo la que está esperando.
 #[tauri::command]
 async fn stop_session(
@@ -1138,6 +1178,12 @@ fn main() {
             activity,
             memory,
             stop_session,
+            jobs,
+            job_runs,
+            change_job,
+            edge_status,
+            edge_responses,
+            schedule_call,
             connect_other,
             disconnect_other,
             other_tables,
