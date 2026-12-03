@@ -19,6 +19,7 @@ pub mod monitor;
 mod mssql;
 pub mod policy;
 pub mod profiles;
+pub mod redis_policy;
 pub mod schema;
 pub mod session;
 pub mod sharing;
