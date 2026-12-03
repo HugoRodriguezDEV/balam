@@ -102,17 +102,18 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 - [x] Si falta `pg_cron` o `pg_net`, explica qué activar; no lo instala por su cuenta.
 
 **4.4b Respaldos automáticos**
-- [ ] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.
-- [ ] La app lo registra en el programador del sistema, así que corre con Balam cerrado.
-- [ ] Retención por cantidad o días; nunca borra el último respaldo correcto.
-- [ ] Un fallo se ve al abrir Balam y como notificación, si el sistema lo permite.
+- [x] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.
+- [x] La app lo registra en el programador del sistema, así que corre con Balam cerrado.
+- [x] Retención por cantidad o días; nunca borra el último respaldo correcto.
+- [x] Un fallo se ve al abrir Balam y como notificación, si el sistema lo permite.
+- Límites: SQL Server no entra, porque guarda sus copias en el servidor; para eso está SQL Server Agent (4.4a). La notificación existe en Linux y macOS; en Windows el fallo se ve al abrir Balam.
 
 **4.5 Usuarios y permisos**
-- [ ] Crear, modificar y eliminar usuarios y roles; asignar roles.
-- [ ] Dar y quitar lectura, escritura y administración por base, esquema y tabla, viendo el `GRANT` o `REVOKE`.
-- [ ] Muestra permisos efectivos, incluidos los heredados y su origen.
-- [ ] Impide quitarse a uno mismo el acceso de administración sin una confirmación especial.
-- [ ] Las contraseñas nuevas no aparecen en la vista previa, el historial ni los logs de Balam.
+- [x] Crear, modificar y eliminar usuarios y roles; asignar roles.
+- [x] Dar y quitar lectura, escritura y administración por base, esquema y tabla, viendo el `GRANT` o `REVOKE`.
+- [x] Muestra permisos efectivos, incluidos los heredados y su origen.
+- [x] Impide quitarse a uno mismo el acceso de administración sin una confirmación especial.
+- [x] Las contraseñas nuevas no aparecen en la vista previa, el historial ni los logs de Balam.
 
 ## Requisitos P1
 - Respaldos cifrados y destino S3 compatible.

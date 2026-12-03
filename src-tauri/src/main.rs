@@ -11,7 +11,8 @@ use std::{
 };
 
 use balam_core::{
-    Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction, backup,
+    Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction, auto,
+    backup,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
     compare::{self, Comparison},
     copy::{self, Copied},
@@ -29,6 +30,7 @@ use balam_core::{
     schema::{ForeignKey, TableSchema},
     sharing::{self, Change, SharedProfile},
     ssh::{Prompt, Prompter},
+    users::{Effective, Principal, Principals, UserChange, UserDone},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -223,7 +225,106 @@ async fn delete_profile(
     if let Some(library) = shelf.lock().await.as_mut() {
         library.forget_profile(&id).await.map_err(text)?;
     }
+    // Sin perfil, el programador no debe seguir intentándolo.
+    stop_auto(&id)?;
     with_store(&store, move |s| s.delete(&id)).await
+}
+
+const IDENTIFIER: &str = "io.github.hugorodriguezdev.balam";
+
+/// La misma carpeta que usa Tauri, también sin interfaz.
+fn config_dir() -> Reply<PathBuf> {
+    let dir = dirs::config_dir().ok_or("No se encontró la carpeta de configuración")?;
+    Ok(dir.join(IDENTIFIER))
+}
+
+fn home() -> Reply<PathBuf> {
+    dirs::home_dir().ok_or("No se encontró tu carpeta de usuario".into())
+}
+
+/// Solo `launchctl` lo necesita.
+fn uid() -> String {
+    if auto::Os::here() != auto::Os::Mac {
+        return String::new();
+    }
+    let out = std::process::Command::new("id").arg("-u").output();
+    out.map_or(String::new(), |o| {
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    })
+}
+
+fn stop_auto(id: &str) -> Reply<()> {
+    let config = config_dir()?;
+    if auto::plan(&config, id).map_err(text)?.is_none() {
+        return Ok(());
+    }
+    let steps = auto::uninstall(auto::Os::here(), &home()?, &uid(), id).map_err(text)?;
+    auto::apply(&steps).map_err(text)?;
+    auto::forget(&config, id).map_err(text)
+}
+
+#[tauri::command]
+async fn auto_backups() -> Reply<Vec<auto::Status>> {
+    auto::statuses(&config_dir()?, auto::now()).map_err(text)
+}
+
+#[tauri::command]
+async fn save_auto_backup(plan: auto::Plan) -> Reply<()> {
+    // En una AppImage, `current_exe` es una carpeta temporal.
+    let exe = match std::env::var("APPIMAGE") {
+        Ok(path) => path,
+        Err(_) => std::env::current_exe().map_err(text)?.display().to_string(),
+    };
+    let steps = auto::install(auto::Os::here(), &home()?, &uid(), &exe, &plan).map_err(text)?;
+    let config = config_dir()?;
+    // Si el programador falla, no queda nada a medias.
+    auto::save(&config, &plan).map_err(text)?;
+    if let Err(e) = auto::apply(&steps) {
+        let _ = stop_auto(&plan.profile);
+        return Err(format!("No se programó el respaldo. {e}"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_auto_backup(id: String) -> Reply<()> {
+    stop_auto(&id)
+}
+
+/// Corre ahora lo mismo que correrá el programador.
+#[tauri::command]
+async fn run_auto_backup(id: String) -> Reply<String> {
+    let config = config_dir()?;
+    let store = Store::open(config.join("profiles.json"), Box::new(Keychain)).map_err(text)?;
+    auto::run(&config, &store, &id).await.map_err(text)
+}
+
+/// `balam backup --profile <nombre>`: 0 si respaldó, 1 si falló, 2 si la orden está mal.
+fn headless(args: &[String]) -> i32 {
+    let [flag, profile] = args else {
+        eprintln!("Uso: balam backup --profile <nombre>");
+        return 2;
+    };
+    if flag != "--profile" {
+        eprintln!("Uso: balam backup --profile <nombre>");
+        return 2;
+    }
+    let work = async {
+        let config = config_dir()?;
+        let store = Store::open(config.join("profiles.json"), Box::new(Keychain)).map_err(text)?;
+        auto::run(&config, &store, profile).await.map_err(text)
+    };
+    match tauri::async_runtime::block_on(work) {
+        Ok(path) => {
+            println!("{path}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            auto::notify(&e);
+            1
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -879,6 +980,26 @@ async fn change_job(
 }
 
 #[tauri::command]
+async fn principals(current: State<'_, Current>) -> Reply<Principals> {
+    catalog!(current, c => c.principals())
+}
+
+#[tauri::command]
+async fn user_access(who: Principal, current: State<'_, Current>) -> Reply<Effective> {
+    catalog!(current, c => c.access(&who))
+}
+
+#[tauri::command]
+async fn change_user(
+    change: UserChange,
+    accepted: String,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<UserDone> {
+    session!(current, s => s.change_user(&change, &accepted, confirmation.as_ref()).await)
+}
+
+#[tauri::command]
 async fn edge_status(current: State<'_, Current>) -> Reply<EdgeStatus> {
     catalog!(current, c => c.edge_status())
 }
@@ -1127,6 +1248,10 @@ async fn apply_change(shared: SharedProfile, store: State<'_, Profiles>) -> Repl
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "backup") {
+        std::process::exit(headless(&args[1..]));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Current::default())
@@ -1181,6 +1306,13 @@ fn main() {
             jobs,
             job_runs,
             change_job,
+            auto_backups,
+            save_auto_backup,
+            stop_auto_backup,
+            run_auto_backup,
+            principals,
+            user_access,
+            change_user,
             edge_status,
             edge_responses,
             schedule_call,

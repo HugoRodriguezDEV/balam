@@ -19,3 +19,4 @@ sql "USE balam; CREATE USER balam FOR LOGIN balam; ALTER ROLE db_owner ADD MEMBE
 sql "ALTER SERVER ROLE dbcreator ADD MEMBER balam" # para probar la restauración
 sql "GRANT VIEW SERVER STATE TO balam; GRANT ALTER ANY CONNECTION TO balam" # para probar el monitoreo
 sql "USE msdb; CREATE USER balam FOR LOGIN balam; ALTER ROLE SQLAgentUserRole ADD MEMBER balam" # para probar las tareas
+sql "GRANT ALTER ANY LOGIN TO balam" # para probar los usuarios

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { confirmed, type AdminProps } from './Admin'
 import * as api from './api'
 import { Icon } from './design/Icon'
@@ -34,6 +34,7 @@ export function Transfer(props: AdminProps) {
       </fieldset>
       <div>
         {profile.target.engine === 'mssql' ? <ServerBackup {...props} /> : <Backup {...props} picked={picked} />}
+        {profile.target.engine !== 'mssql' && <Automatic {...props} />}
         <Export {...props} picked={picked.length ? picked : real} />
         <Import {...props} tables={real} />
       </div>
@@ -96,6 +97,58 @@ function Backup({ profile, busy, readOnly, picked, attempt, ask, onChanged, onTo
         {!sqlite && <button disabled={busy || readOnly} onClick={restore} title="Solo en una base vacía"><Icon name="restore" />Restaurar aquí…</button>}
       </p>
       <p className="hint">El archivo no va cifrado y solo tu usuario puede leerlo. Restaurar exige una base vacía: nunca escribe encima de datos.</p>
+    </section>
+  )
+}
+
+function Automatic({ profile, busy, attempt, onToast }: AdminProps) {
+  const [status, setStatus] = useState<api.AutoStatus | null>(null)
+  const [time, setTime] = useState('03:00')
+  const [dir, setDir] = useState('')
+  const [keep, setKeep] = useState<api.AutoPlan['keep']>({ keep: 'count', n: 7 })
+  const load = async () => {
+    const mine = (await api.autoBackups()).find((s) => s.plan.profile === profile.id) ?? null
+    setStatus(mine)
+    if (!mine) return
+    setTime(`${String(mine.plan.hour).padStart(2, '0')}:${String(mine.plan.minute).padStart(2, '0')}`)
+    setDir(mine.plan.dir)
+    setKeep(mine.plan.keep)
+  }
+  useEffect(() => void attempt(load), [])
+  const save = () =>
+    attempt(async () => {
+      const [hour, minute] = time.split(':').map(Number)
+      await api.saveAutoBackup({ profile: profile.id, dir, hour, minute, keep, tools: localStorage.getItem(TOOLS) })
+      onToast('Respaldo programado.')
+      await load()
+    })
+  return (
+    <section>
+    <form onSubmit={(e) => { e.preventDefault(); void save() }}>
+      <h3>Respaldo automático diario</h3>
+      {status?.problem && <p className="notice warning"><Icon name="warning" /><span>{status.problem}</span></p>}
+      {status && <p className="hint">{status.last ? `${status.last.ok ? 'Último correcto' : 'Último intento, fallido'}: ${new Date(status.last.at * 1000).toLocaleString('es-MX')}. ${status.last.ok ? status.last.message : ''}` : 'Programado. Todavía no ha corrido.'}</p>}
+      <div className="pair">
+        <label>Hora<input type="time" required value={time} onChange={(e) => setTime(e.target.value)} /></label>
+        <label>Guardar
+          <select value={keep.keep} onChange={(e) => setKeep({ ...keep, keep: e.target.value as 'count' | 'days' })}>
+            <option value="count">Los últimos, por cantidad</option>
+            <option value="days">Los de los últimos días</option>
+          </select>
+        </label>
+        <label>{keep.keep === 'count' ? 'Cuántos' : 'Días'}<input type="number" required min={1} max={3650} value={keep.n} onChange={(e) => setKeep({ ...keep, n: Number(e.target.value) })} /></label>
+      </div>
+      <p className="buttons">
+        <button type="button" disabled={busy} onClick={() => attempt(async () => setDir((await api.pickFolder()) ?? dir))}>Elegir carpeta…</button>
+        {dir && <code>{dir}</code>}
+      </p>
+      <p className="hint">Respalda la base completa {api.databaseName(profile.target)} aunque Balam esté cerrado, si tu sesión está iniciada y el llavero abierto. Necesita la contraseña guardada en el perfil. El respaldo más nuevo nunca se borra.</p>
+      <p className="buttons">
+        <button className="primary" disabled={busy || !dir}><Icon name="schedule" />{status ? 'Guardar cambios' : 'Programar'}</button>
+        {status && <button type="button" disabled={busy} onClick={() => attempt(async () => { try { onToast(`Respaldo correcto: ${await api.runAutoBackup(profile.id)}`) } finally { await load() } })}>Correr ahora</button>}
+        {status && <button type="button" className="danger" disabled={busy} onClick={() => attempt(async () => { await api.stopAutoBackup(profile.id); onToast('Ya no se respaldará solo. Los archivos hechos se quedan.'); await load() })}>Dejar de respaldar</button>}
+      </p>
+    </form>
     </section>
   )
 }

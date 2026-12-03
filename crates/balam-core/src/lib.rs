@@ -1,5 +1,6 @@
 //! Núcleo de Balam, independiente de la interfaz.
 
+pub mod auto;
 pub mod backup;
 pub mod catalog;
 pub mod compare;
@@ -22,6 +23,7 @@ pub mod schema;
 pub mod session;
 pub mod sharing;
 pub mod ssh;
+pub mod users;
 
 use serde::{Deserialize, Serialize};
 
