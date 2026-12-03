@@ -76,7 +76,21 @@ export type Edit =
   | { type: 'delete'; old: Values }
 export type Applied = { status: 'done' } | Question | { status: 'conflict'; index: number; current: Cell[] | null }
 
-export type Format = { format: 'csv'; separator: string; neutralize: boolean } | { format: 'json' }
+export type Format =
+  | { format: 'csv'; separator: string; neutralize: boolean }
+  | { format: 'json' }
+  | { format: 'xlsx' }
+  | { format: 'sql'; engine: Engine }
+export type Content = 'all' | 'schema' | 'data'
+export type FileSource = { format: 'csv'; separator: string } | { format: 'json' } | { format: 'xlsx' }
+export type ImportRequest = { path: string; source: FileSource; table: TableRef; mapping: { from: string; to: string }[]; skip_rejected: boolean }
+export type ImportPreview = { columns: string[]; rows: (string | null)[][] }
+export type ImportReport = { status: 'done'; inserted: number; rejected: number; examples: { row: number; error: string }[]; rolled_back: boolean; open: boolean }
+export type CopyAction = 'copy' | 'mask' | 'exclude'
+export type ColumnPlan = { name: string; kind: string; personal: boolean; can_mask: boolean; required: boolean; action: CopyAction; blocked: string | null }
+export type TablePlan = { from: TableRef; to: TableRef; columns: ColumnPlan[] }
+export type Copied = { status: 'done'; rows: [string, number][]; open: boolean }
+export type BackupOptions = { content: Content; tables: TableRef[]; tools: string | null }
 export type Source =
   | { type: 'visible'; result: QueryResult }
   | { type: 'query'; sql: string }
@@ -128,6 +142,7 @@ export type TableSchema = TableRef & {
   primary_key: { name: string; columns: string[] } | null
   foreign_keys: ForeignKey[]
   indexes: Index[]
+  checks?: { name: string; definition: string }[]
 }
 export type SchemaChange = { table: TableRef } & (
   | { type: 'create-table'; columns: ColumnDef[]; primary_key: string[] }
@@ -203,6 +218,26 @@ export const getPage = (request: PageRequest) => invoke<Page>('page', { request 
 export const applyEdits = (table: TableRef, edits: Edit[], confirmation: Confirmation | null) =>
   invoke<Applied>('apply_edits', { table, edits, confirmation })
 export const exportData = (source: Source, format: Format) => invoke<number | null>('export_data', { source, format })
+export const exportTables = (tables: TableRef[], format: Format, content: Content) =>
+  invoke<number | null>('export_tables', { tables, format, content })
+export const pickFolder = () => invoke<string | null>('pick_folder')
+export const previewImport = (path: string, source: FileSource) => invoke<ImportPreview>('preview_import', { path, source })
+export const importData = (request: ImportRequest, confirmation: Confirmation | null) =>
+  invoke<ImportReport | Question>('import_data', { request, confirmation })
+export const openScript = () => invoke<string | null>('open_script')
+export const backup = (options: BackupOptions, name: string) => invoke<number | null>('backup', { options, name })
+export const restore = (path: string, tools: string | null, confirmation: Confirmation | null) =>
+  invoke<Question | null>('restore', { path, tools, confirmation })
+export const backupOnServer = (name: string) => invoke<string>('backup_on_server', { name })
+export const restoreOnServer = (path: string, database: string, confirmation: Confirmation | null) =>
+  invoke<Question | null>('restore_on_server', { path, database, confirmation })
+export const connectOther = (id: string, password: string | null, sshSecret: string | null) =>
+  invoke<Connection>('connect_other', { id, password, sshSecret })
+export const disconnectOther = () => invoke<void>('disconnect_other')
+export const otherTables = () => invoke<Table[]>('other_tables')
+export const planCopy = (tables: TableRef[]) => invoke<TablePlan[]>('plan_copy', { tables })
+export const copyData = (request: { tables: TablePlan[]; replace: boolean; waiver: string }, confirmation: Confirmation | null) =>
+  invoke<Copied | Question>('copy_data', { request, confirmation })
 export const getHistory = (environment: Environment | null, search: string) =>
   invoke<{ entries: Entry[]; days: number }>('history', { environment, search })
 export const setHistoryDays = (days: number) => invoke<void>('set_history_days', { days })

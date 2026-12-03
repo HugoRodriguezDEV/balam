@@ -11,6 +11,7 @@ type Props = {
   onDatabase: (name: string) => void
   onOpen: (t: api.Table) => void
   onStructure: () => void
+  onAdmin: () => void
   onText: (sql: string) => void
   onError: (e: unknown) => void
 }
@@ -18,7 +19,7 @@ type Props = {
 const KINDS: Record<api.RoutineKind, string> = { function: 'Funciones', procedure: 'Procedimientos', trigger: 'Triggers' }
 const LIMIT = 500
 
-export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase, onOpen, onStructure, onText, onError }: Props) {
+export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase, onOpen, onStructure, onAdmin, onText, onError }: Props) {
   const [filter, setFilter] = useState('')
   const [databases, setDatabases] = useState<string[]>([])
   const [routines, setRoutines] = useState<api.Routine[]>([])
@@ -53,6 +54,7 @@ export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase
           </select>
         )}
         <button className="structure-button" onClick={onStructure} disabled={busy}><Icon name="diagram" />Estructura y diagrama</button>
+        <button className="structure-button" onClick={onAdmin}><Icon name="settings" />Administración</button>
         <div className="search">
           <input type="search" aria-label="Filtrar objetos" placeholder="Filtrar objetos" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <button className="square" onClick={onRefresh} disabled={busy} aria-label="Actualizar" title="Actualizar"><Icon name="refresh" /></button>

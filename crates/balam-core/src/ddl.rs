@@ -14,7 +14,7 @@ use crate::{
     Confirmation, Engine, Error, Execution, QueryResult, Result, Risk, Session, Target, TxState,
     catalog::{Catalog, literal, quote},
     grid::TableRef,
-    schema::{ColumnDef, ForeignKey, Index, Key, TableSchema},
+    schema::{Check, ColumnDef, ForeignKey, Index, Key, TableSchema},
     session::begin,
 };
 
@@ -25,6 +25,8 @@ pub enum Change {
         table: TableRef,
         columns: Vec<ColumnDef>,
         primary_key: Vec<String>,
+        #[serde(default)]
+        checks: Vec<Check>,
     },
     DropTable {
         table: TableRef,
@@ -277,6 +279,7 @@ pub fn recreate(model: &[TableSchema]) -> Vec<Change> {
             table: at(t),
             columns,
             primary_key: t.primary_key.clone().map_or(Vec::new(), |k| k.columns),
+            checks: t.checks.clone(),
         });
     }
     for t in model {
@@ -377,6 +380,7 @@ fn one(e: Engine, model: &[TableSchema], change: &Change, plan: &mut DdlPlan) ->
         Change::CreateTable {
             columns,
             primary_key,
+            checks,
             ..
         } => {
             if only.name.trim().is_empty() || columns.is_empty() {
@@ -390,6 +394,10 @@ fn one(e: Engine, model: &[TableSchema], change: &Change, plan: &mut DdlPlan) ->
                 .collect::<Result<Vec<_>>>()?;
             if !primary_key.is_empty() {
                 parts.push(format!("PRIMARY KEY ({})", list(primary_key, e)?));
+            }
+            for c in checks {
+                let definition = fragment(&c.definition, "La restricción", e)?;
+                parts.push(format!("CONSTRAINT {} {definition}", quote(&c.name, e)));
             }
             plan.push(format!("CREATE TABLE {t} (\n  {}\n)", parts.join(",\n  ")));
         }
@@ -756,6 +764,7 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
     if let Change::CreateTable {
         columns,
         primary_key,
+        checks,
         ..
     } = change
     {
@@ -767,6 +776,7 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
                 name: String::new(),
                 columns: primary_key.clone(),
             }),
+            checks: checks.clone(),
             ..TableSchema::default()
         });
         return;

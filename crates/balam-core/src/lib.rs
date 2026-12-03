@@ -1,11 +1,14 @@
 //! Núcleo de Balam, independiente de la interfaz.
 
+pub mod backup;
 pub mod catalog;
 mod conn;
+pub mod copy;
 pub mod ddl;
 pub mod explain;
 pub mod export;
 pub mod grid;
+pub mod import;
 pub mod library;
 mod mssql;
 pub mod policy;

@@ -139,7 +139,12 @@ impl Mssql {
                 }
                 q.query(client).await?
             };
+            let mut seen = 0u32;
             while let Some(item) = stream.try_next().await? {
+                seen += 1;
+                if seen.is_multiple_of(500) {
+                    tokio::task::yield_now().await;
+                }
                 f(match item {
                     QueryItem::Metadata(m) => Item::Columns {
                         names: m.columns().iter().map(|c| c.name().to_owned()).collect(),

@@ -1,6 +1,6 @@
 # Fase 6 — Administración, mantenimiento y migración
 
-**Cubre:** 4.1a, 4.1b, 4.1c, 4.2b, 4.2c, 4.2d, 4.3a, 4.3b, 4.3c, 4.3d, 4.4a, 4.4b, 4.5
+**Cubre:** 4.1a, 4.1b, 4.1c, 4.2b, 4.2c, 4.2d, 4.3a, 4.3b, 4.3c, 4.3d, 4.4a, 4.4b, 4.4c, 4.5
 
 Es la fase más grande. Se entrega en cuatro partes, cada una útil por sí sola:
 **6.1** respaldo, formatos y entre entornos · **6.2** monitoreo · **6.3** comparación y migración · **6.4** tareas y permisos.
@@ -32,23 +32,23 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 ### 6.1 Respaldo, formatos y entre entornos
 
 **4.2b Exportar e importar**
-- [ ] SQL, CSV, JSON y Excel (`.xlsx`), de una tabla, varias o una consulta.
-- [ ] Importar ofrece vista previa, relación de columnas y tipos, y reporte de filas rechazadas.
-- [ ] La importación es todo o nada por omisión y 1 millón de filas CSV no se cargan completas en memoria.
-- [ ] Excel avisa antes de superar 1 048 576 filas y conserva como texto los números largos y ceros iniciales.
+- [x] SQL, CSV, JSON y Excel (`.xlsx`), de una tabla, varias o una consulta.
+- [x] Importar ofrece vista previa, relación de columnas y tipos, y reporte de filas rechazadas.
+- [x] La importación es todo o nada por omisión y 1 millón de filas CSV no se cargan completas en memoria.
+- [x] Excel avisa antes de superar 1 048 576 filas y conserva como texto los números largos y ceros iniciales.
 
 **4.2c Respaldar y restaurar**
-- [ ] Estructura, datos o ambos; toda la base o tablas elegidas.
-- [ ] Un respaldo se marca como correcto solo si la herramienta terminó bien; un archivo parcial nunca parece válido.
-- [ ] Restaurar muestra destino y entorno, y pasa por la compuerta de la fase 2.
-- [ ] En CI, respaldar y restaurar en una base vacía da el mismo esquema y los mismos datos.
-- [ ] Los archivos se crean con permisos solo para el usuario; el cifrado es P1.
+- [x] Estructura, datos o ambos; toda la base o tablas elegidas.
+- [x] Un respaldo se marca como correcto solo si la herramienta terminó bien; un archivo parcial nunca parece válido.
+- [x] Restaurar muestra destino y entorno, y pasa por la compuerta de la fase 2.
+- [x] En CI, respaldar y restaurar en una base vacía da el mismo esquema y los mismos datos.
+- [x] Los archivos se crean con permisos solo para el usuario; el cifrado es P1.
 
 **4.2d Mover datos entre entornos**
-- [ ] Elegir origen y destino, ambos con su etiqueta de entorno siempre visible.
-- [ ] Con producción como destino, exige un respaldo previo correcto o una renuncia explícita escrita.
-- [ ] De producción a local, excluye o enmascara por omisión las columnas que parecen personales (correo, teléfono, RFC, nombre, dirección). Copiarlas tal cual exige elegirlo columna por columna.
-- [ ] La detección por nombre puede fallar: antes de copiar se listan todas las columnas y qué pasará con cada una.
+- [x] Elegir origen y destino, ambos con su etiqueta de entorno siempre visible.
+- [x] Con producción como destino, exige un respaldo previo correcto o una renuncia explícita escrita.
+- [x] De producción a local, excluye o enmascara por omisión las columnas que parecen personales (correo, teléfono, RFC, nombre, dirección). Copiarlas tal cual exige elegirlo columna por columna.
+- [x] La detección por nombre puede fallar: antes de copiar se listan todas las columnas y qué pasará con cada una.
 
 ### 6.2 Monitoreo
 
@@ -92,6 +92,13 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 - [ ] Si falta la extensión o el servicio, explica qué activar; no lo instala por su cuenta.
 - [ ] Muestra la zona horaria y las próximas cinco ejecuciones.
 
+**4.4c Llamar Edge Functions con horario (PostgreSQL)**
+- [ ] Un asistente crea la tarea de `pg_cron` que llama por HTTP a la función con `pg_net`, y muestra antes el SQL exacto.
+- [ ] La llave de la función se guarda en Supabase Vault y la tarea solo la menciona por nombre. Sin Vault, se explica que quedaría legible para quien pueda ver las tareas y se exige una confirmación aparte.
+- [ ] La llave no aparece en la vista previa, el historial ni los logs de Balam.
+- [ ] Muestra la respuesta de las últimas llamadas mientras `pg_net` la conserve.
+- [ ] Si falta `pg_cron` o `pg_net`, explica qué activar; no lo instala por su cuenta.
+
 **4.4b Respaldos automáticos**
 - [ ] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.
 - [ ] La app lo registra en el programador del sistema, así que corre con Balam cerrado.
@@ -126,7 +133,7 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 | `pg_dump` más antiguo que el servidor | Comprobar versión y detenerse con instrucciones |
 
 ## Preguntas abiertas
-- **Bloquea 6.4 (usuario):** ¿los servidores permiten `pg_cron` o Events?
+- No bloquea (usuario): ¿los servidores permiten `pg_cron` o Events? Se prueba en contenedores; donde falten, Balam explica qué activar.
 - No bloquea (ingeniería): ¿incluir las herramientas de respaldo o pedir que se instalen?
 
 ## Éxito

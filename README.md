@@ -24,7 +24,9 @@
 - **Diagrama entidad-relación** con búsqueda, posiciones guardadas y exportación a SVG y PNG. La lista equivalente se usa con teclado.
 - **Diseña tablas**, llaves e índices sin escribir SQL: los cambios se acumulan, se revisan como SQL con sus riesgos y se aplican juntos. MySQL no puede deshacerlos y Balam lo avisa antes.
 - **Plan de ejecución** en árbol: resalta el paso más costoso y los recorridos completos. El plan real avisa que ejecuta la consulta.
-- **Exporta** a CSV y JSON sin cargar el resultado en memoria.
+- **Exporta e importa** SQL, CSV, JSON y Excel. Un millón de filas CSV no se cargan en memoria; importar es todo o nada y dice qué filas rechazó el servidor.
+- **Respalda y restaura** con `pg_dump`, `mysqldump` o `mariadb-dump` (deben estar instalados), con una copia verificada en SQLite, o en el disco del servidor con SQL Server. Restaurar exige una base vacía o nueva.
+- **Copia datos entre entornos** del mismo motor. De producción hacia afuera, enmascara u omite por omisión las columnas que parecen personales, y lista todas antes de copiar.
 
 ## Tus datos
 
@@ -42,7 +44,7 @@ Balam no escribe logs ni resultados en disco, salvo lo que exportas. Las sentenc
 
 ## Lo que sigue
 
-El plan está dividido en siete fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
+El plan está dividido en ocho fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
 
 ## Desarrollo
 

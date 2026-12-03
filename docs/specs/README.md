@@ -2,7 +2,7 @@
 
 Estado: **borrador para revisión** · 2 de diciembre de 2026
 
-Siete fases. La 1 define la base visual; de la 2 a la 7 cubren los 19 requisitos originales, divididos en 41 puntos verificables.
+Ocho fases. La 1 define la base visual; de la 2 a la 7 cubren los 19 requisitos originales, divididos en 41 puntos verificables. Después se agregaron las Edge Functions de Supabase: 4.4c en la fase 6 y la fase 8 completa.
 Un requisito solo se marca como cubierto cuando pasan **todos** sus criterios P0 en los motores que le aplican.
 
 | Fase | Spec | Resultado para el usuario | Tamaño | Depende de |
@@ -14,6 +14,7 @@ Un requisito solo se marca como cubierto cuando pasan **todos** sus criterios P0
 | 5 | [Estructura y rendimiento](fase-5-estructura.md) | Diseñar tablas y entender consultas lentas | L | 3 |
 | 6 | [Administración](fase-6-administracion.md) | Respaldar, comparar, vigilar y dar permisos | XL | 3, 5 |
 | 7 | [NoSQL](fase-7-nosql.md) | Usar MongoDB y Redis en la misma app | L | 2, 4 |
+| 8 | [Edge Functions de Supabase](fase-8-edge-functions.md) | Ver y publicar funciones junto a su base | M | 2 |
 
 El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o SQL Server urgen.
 
@@ -52,16 +53,20 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 4.1b | Comparar datos | 6 | ❌ |
 | 4.1c | Generar scripts de migración | 6 | ❌ |
 | 4.2a | Exportar resultados a CSV y JSON | 3 | ✅ |
-| 4.2b | Exportar e importar SQL, CSV, JSON y Excel | 6 | ❌ |
-| 4.2c | Respaldar y restaurar estructura o datos | 6 | ❌ |
-| 4.2d | Mover datos entre entornos | 6 | ❌ |
+| 4.2b | Exportar e importar SQL, CSV, JSON y Excel | 6 | ✅ |
+| 4.2c | Respaldar y restaurar estructura o datos | 6 | ✅ |
+| 4.2d | Mover datos entre entornos | 6 | ✅ |
 | 4.3a | Ver conexiones y consultas activas | 6 | ❌ |
 | 4.3b | Cancelar consultas | 3 | ✅ propias; las de otras sesiones, fase 6 |
 | 4.3c | Ver uso de memoria | 6 | ❌ |
 | 4.3d | Ver bloqueos (locks) | 6 | ❌ |
 | 4.4a | Tareas programadas en el servidor | 6 | ❌ |
 | 4.4b | Respaldos automáticos | 6 | ❌ |
+| 4.4c | Llamar Edge Functions con horario | 6 | ❌ |
 | 4.5 | Usuarios, roles y permisos granulares | 6 | ❌ |
+| 5.1 | Conectar un proyecto de Supabase | 8 | ❌ |
+| 5.2 | Ver Edge Functions | 8 | ❌ |
+| 5.3 | Publicar y eliminar Edge Functions | 8 | ❌ |
 
 4.3b aparece en dos fases: la 3 cancela tus propias consultas y la 6, las de otras sesiones.
 
@@ -94,7 +99,7 @@ No todos los motores ofrecen lo mismo. Balam oculta lo que no aplica y explica p
 1. **La seguridad vive en el núcleo de Rust.** Toda escritura pasa por la misma compuerta (solo lectura y confirmación), venga del editor, la cuadrícula, el ERD o una restauración. La interfaz nunca es la única barrera.
 2. **Nada se aplica a ciegas.** Toda acción visual que cambia algo muestra antes el SQL o comando exacto.
 3. **Sin secretos en disco ni en logs.** Las contraseñas van al llavero del sistema.
-4. **Los datos del usuario no salen de su equipo.** Balam es público y cualquiera lo descarga: el repo y los instaladores no llevan datos de nadie, y la app solo se conecta a los servidores que el usuario configura. Ver [privacidad](fase-2-seguridad.md#privacidad-y-distribución-pública).
+4. **Los datos del usuario no salen de su equipo.** Balam es público y cualquiera lo descarga: el repo y los instaladores no llevan datos de nadie, y la app solo se conecta a los servidores que el usuario configura; Supabase también es opcional. Ver [privacidad](fase-2-seguridad.md#privacidad-y-distribución-pública).
 5. **Sin telemetría.** El éxito se mide con pruebas automáticas y sesiones de uso, no con rastreo.
 6. **Accesible:** todo se puede hacer con teclado, con foco visible y contraste de 4.5:1; el color nunca es la única señal.
 7. **Terminado** significa: pruebas contra servidores reales en CI, `clippy` y `fmt` limpios, comprobación en la app real y README al día.
@@ -104,6 +109,8 @@ No todos los motores ofrecen lo mismo. Balam oculta lo que no aplica y explica p
 - **Uso:** individual y en equipo. Los perfiles se comparten sin credenciales.
 - **Acceso remoto:** SSH y TLS, combinables, en todos los motores de servidor, incluidos MongoDB y Redis.
 - **Distribución:** código e instaladores públicos, sin datos personales.
+
+- **Tareas y Edge Functions:** `pg_cron`, Events y SQL Server Agent; llamar Edge Functions con horario, y administrarlas en la fase 8.
 
 ## Supuestos por confirmar
 

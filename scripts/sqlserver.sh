@@ -16,3 +16,4 @@ for _ in $(seq 90); do sql 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
 sql "CREATE DATABASE balam" || { docker logs $name | tail -20; exit 1; }
 sql "CREATE LOGIN balam WITH PASSWORD = 'balam', CHECK_POLICY = OFF, DEFAULT_DATABASE = balam"
 sql "USE balam; CREATE USER balam FOR LOGIN balam; ALTER ROLE db_owner ADD MEMBER balam"
+sql "ALTER SERVER ROLE dbcreator ADD MEMBER balam" # para probar la restauración

@@ -15,6 +15,15 @@ pub struct TableSchema {
     pub primary_key: Option<Key>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<Index>,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub name: String,
+    /// Lo que va después de `CONSTRAINT nombre`.
+    pub definition: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +152,17 @@ fn yes(r: &Row, i: usize) -> bool {
 impl Catalog {
     /// Todas las tablas de la base actual, o solo una.
     pub async fn schema(&mut self, only: Option<(&str, &str)>) -> Result<Vec<TableSchema>> {
+        // PostgreSQL falla con XX000 si alguien borra una tabla mientras se lee el catálogo.
+        for _ in 0..4 {
+            match self.read_schema(only).await {
+                Err(e) if e.code().as_deref() == Some("XX000") => {}
+                result => return result,
+            }
+        }
+        self.read_schema(only).await
+    }
+
+    async fn read_schema(&mut self, only: Option<(&str, &str)>) -> Result<Vec<TableSchema>> {
         let e = self.engine();
         let [columns, keys, indexes] = match e {
             Engine::Postgres => PG,
@@ -151,6 +171,8 @@ impl Catalog {
             Engine::Sqlite => SQLITE,
         };
         let columns = columns.replace("{TYPE}", MSSQL_TYPE);
+        let mysql8 = e == Engine::Mysql
+            && !s(&self.rows("SELECT VERSION()").await?.remove(0), 0).contains("MariaDB");
         let mut out: Vec<TableSchema> = Vec::new();
         // Las tres consultas vienen ordenadas por esquema y tabla.
         let keep = |r: &Row| only.is_none_or(|(schema, t)| s(r, 0) == schema && s(r, 1) == t);
@@ -169,8 +191,14 @@ impl Catalog {
                 name: s(&r, 2),
                 kind: s(&r, 3),
                 nullable: yes(&r, 4),
-                default: r[5].clone(),
-                generated: r[6].clone(),
+                default: r[5].as_ref().map(|d| match d.starts_with('(') {
+                    true if mysql8 => mysql_expression(d),
+                    _ => d.clone(),
+                }),
+                generated: r[6].as_ref().map(|g| match mysql8 {
+                    true => mysql_expression(g),
+                    false => g.clone(),
+                }),
                 extra: s(&r, 7),
                 default_name: r[8].clone(),
             });
@@ -237,6 +265,27 @@ impl Catalog {
                 desc: yes(&r, 4),
                 length: r[11].as_ref().and_then(|n| n.parse().ok()),
             });
+        }
+        // Cada motor y versión los publica distinto. Donde ninguna consulta sirve, no existen.
+        for (attempt, sql) in checks(e).iter().enumerate() {
+            let rows = match self.rows(sql).await {
+                Ok(rows) => rows,
+                Err(_) if e == Engine::Mysql => continue,
+                Err(e) => return Err(e),
+            };
+            for r in rows {
+                if let Some(&i) = place.get(&(s(&r, 0), s(&r, 1))) {
+                    out[i].checks.push(Check {
+                        name: s(&r, 2),
+                        // MySQL 8 la guarda con una capa más de barras invertidas.
+                        definition: match attempt {
+                            1 => mysql_expression(&s(&r, 3)),
+                            _ => s(&r, 3),
+                        },
+                    });
+                }
+            }
+            break;
         }
         // `REFERENCES t` sin columnas apunta a la llave primaria de `t`.
         for i in 0..out.len() {
@@ -371,6 +420,68 @@ const SQLITE: [&str; 3] = [
      WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND i.origin <> 'pk' AND c.key = 1 ORDER BY m.name, i.name, c.seqno",
 ];
 
+/// MySQL 8 guarda las expresiones con una capa más de barras invertidas y con el juego de
+/// caracteres delante de cada texto, que cambia solo al volver a crearlas.
+fn mysql_expression(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        plain.push(if c == '\\' {
+            chars.next().unwrap_or(c)
+        } else {
+            c
+        });
+    }
+    let mut out = String::with_capacity(plain.len());
+    let mut quote = None;
+    let mut chars = plain.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('\'') if c == '\\' => {
+                out.push(c);
+                out.extend(chars.next());
+                continue;
+            }
+            Some(q) if q == c => quote = None,
+            None if c == '\'' => {
+                for set in ["_utf8mb4", "_utf8mb3", "_latin1"] {
+                    if out.ends_with(set) {
+                        out.truncate(out.len() - set.len());
+                    }
+                }
+                quote = Some(c);
+            }
+            None if c == '`' => quote = Some(c),
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Restricciones `CHECK`: esquema, tabla, nombre, definición. En SQLite viven en el `CREATE TABLE`.
+fn checks(e: Engine) -> &'static [&'static str] {
+    match e {
+        Engine::Postgres => &[
+            "SELECT n.nspname, c.relname, k.conname, pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace WHERE k.contype = 'c' AND n.nspname !~ '^pg_' ORDER BY 1, 2, 3",
+        ],
+        // MariaDB repite los nombres entre tablas y por eso publica la tabla; MySQL no.
+        Engine::Mysql => &[
+            "SELECT constraint_schema, table_name, constraint_name, CONCAT('CHECK (', check_clause, ')') FROM information_schema.check_constraints \
+             WHERE constraint_schema = DATABASE() ORDER BY 1, 2, 3",
+            "SELECT t.table_schema, t.table_name, t.constraint_name, CONCAT('CHECK ', c.check_clause) FROM information_schema.check_constraints c \
+             JOIN information_schema.table_constraints t ON t.constraint_schema = c.constraint_schema AND t.constraint_name = c.constraint_name \
+             WHERE t.constraint_type = 'CHECK' AND t.table_schema = DATABASE() ORDER BY 1, 2, 3",
+        ],
+        Engine::Mssql => &[
+            "SELECT SCHEMA_NAME(o.schema_id), o.name, c.name, 'CHECK ' + c.definition FROM sys.check_constraints c \
+             JOIN sys.tables o ON o.object_id = c.parent_object_id ORDER BY 1, 2, 3",
+        ],
+        Engine::Sqlite => &[],
+    }
+}
+
 /// Consultas que pueden fallar por permisos: esquema, tabla, índice, bytes, usos.
 fn stats(e: Engine) -> &'static [&'static str] {
     match e {
@@ -392,5 +503,18 @@ fn stats(e: Engine) -> &'static [&'static str] {
              WHERE u.database_id = DB_ID() AND i.name IS NOT NULL",
         ],
         Engine::Sqlite => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mysql_expressions() {
+        assert_eq!(
+            mysql_expression(r"(`_utf8mb4` <> _utf8mb4\'it\\\'s _latin1\\\\\')"),
+            r"(`_utf8mb4` <> 'it\'s _latin1\\')"
+        );
     }
 }
