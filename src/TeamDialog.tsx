@@ -51,7 +51,7 @@ function TeamBody({ profiles, team, onClose, onChanged }: Props) {
             return (
               <li key={shared.id}>
                 <p><EnvBadge env={shared.environment} /> <strong>{shared.name}</strong> {is_new ? '(nueva)' : '(cambió)'}</p>
-                <p><code>{api.ENGINES[shared.engine]}: {shared.database} en {shared.host}:{shared.port}</code></p>
+                <p><code>{api.ENGINES[shared.engine]}: {shared.database} en {shared.host}:{shared.port}{shared.cluster?.srv && ' (mongodb+srv)'}{shared.cluster?.others.map((n) => `, ${n}`)}</code></p>
                 <p className="hint">
                   {api.TLS_MODES[shared.tls]} · {shared.read_only ? 'Solo lectura' : 'Permite escribir'} · {shared.critical ? 'Confirma escrituras' : 'Sin confirmar escrituras comunes'}
                 </p>

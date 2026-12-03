@@ -265,3 +265,32 @@ fn production_redis_needs_encryption() {
     let saved = serde_json::to_value(&p.target).unwrap();
     assert_eq!(saved["engine"], "redis");
 }
+
+/// Cambiar los nodos es cambiar de servidor: la contraseña guardada no viaja a ellos.
+#[test]
+fn new_mongo_nodes_forget_the_password() {
+    let secrets = Memory::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(
+        dir.path().join("p.json"),
+        Box::new(Memory(secrets.0.clone())),
+    )
+    .unwrap();
+    let mut p = profile("h");
+    p.target = serde_json::from_value(serde_json::json!({
+        "engine": "mongo", "host": "h", "port": 27017, "user": "ana", "database": "", "tls": { "mode": "disabled" }
+    }))
+    .unwrap();
+    store.save(p.clone(), Some("secreta")).unwrap();
+    assert_eq!(store.password(&p).unwrap().as_deref(), Some("secreta"));
+    let text = sharing::export(&[&p]).unwrap();
+    assert!(!text.contains("ana") && text.contains("cluster"));
+    let moved = text.replace("\"others\": []", "\"others\": [\"ajeno:27017\"]");
+    let found = sharing::changes(&store, &moved).unwrap();
+    assert!(found[0].server_changed);
+    sharing::apply(&mut store, found[0].shared.clone()).unwrap();
+    let now = store.get(&p.id).unwrap().clone();
+    assert_eq!(now.target.cluster().unwrap().others, ["ajeno:27017"]);
+    assert_eq!(store.password(&now).unwrap(), None);
+    assert!(secrets.0.lock().unwrap().is_empty());
+}

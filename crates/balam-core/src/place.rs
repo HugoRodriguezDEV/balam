@@ -5,11 +5,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Engine, Error, Result, Server, Target};
 
+/// Lo que MongoDB necesita además del servidor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cluster {
+    /// `host` es un nombre DNS con registros SRV, como en `mongodb+srv://`.
+    pub srv: bool,
+    /// Otros nodos del conjunto de réplicas, como `servidor:puerto`.
+    pub others: Vec<String>,
+    /// Vacío: la base del perfil o, sin ella, `admin`.
+    pub auth_source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mongo {
+    #[serde(flatten)]
+    pub server: Server,
+    #[serde(default)]
+    pub cluster: Cluster,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "engine", rename_all = "lowercase")]
 pub enum NoSql {
     /// `database` es el número de la base.
     Redis(Server),
+    /// `database` puede ir vacía: se elige al explorar.
+    Mongo(Mongo),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +49,7 @@ pub enum Kind {
     Mysql,
     Mssql,
     Sqlite,
+    Mongo,
     Redis,
 }
 
@@ -46,6 +69,7 @@ impl Place {
                 Engine::Sqlite => Kind::Sqlite,
             },
             Self::NoSql(NoSql::Redis(_)) => Kind::Redis,
+            Self::NoSql(NoSql::Mongo(_)) => Kind::Mongo,
         }
     }
 
@@ -53,6 +77,14 @@ impl Place {
         match self {
             Self::Sql(t) => t.server(),
             Self::NoSql(NoSql::Redis(s)) => Some(s),
+            Self::NoSql(NoSql::Mongo(m)) => Some(&m.server),
+        }
+    }
+
+    pub fn cluster(&self) -> Option<&Cluster> {
+        match self {
+            Self::NoSql(NoSql::Mongo(m)) => Some(&m.cluster),
+            _ => None,
         }
     }
 

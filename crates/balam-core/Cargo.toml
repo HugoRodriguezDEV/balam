@@ -7,10 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+bson = { version = "3.1", default-features = false, features = ["compat-3-0-0", "serde", "serde_json-1"] }
 calamine = "0.38.0"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 futures-util = "0.3"
 keyring = "4"
+mongodb = { version = "=3.10.0", default-features = false, features = ["compat-3-3-0", "bson-3", "dns-resolver", "rustls-tls"] }
 redis = { version = "=1.8.1", default-features = false, features = ["tokio-comp"] }
 roxmltree = "0.21.2"
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }

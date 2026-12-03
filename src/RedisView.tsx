@@ -111,7 +111,7 @@ export function RedisView({ profile, encrypted, onClose }: { profile: api.RedisP
   const choices = [...new Set([...databases.map(([n]) => n), db, ...Array.from({ length: 16 }, (_, i) => i)])].sort((a, b) => a - b)
 
   return (
-    <div className="app redis" data-env={profile.environment}>
+    <div className="app nosql" data-env={profile.environment}>
       <header className="topbar">
         <Mark />
         <EnvBadge env={profile.environment} />

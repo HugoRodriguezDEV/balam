@@ -18,6 +18,7 @@ import { formatSql } from './format'
 import { Grid } from './Grid'
 import { FavoritesDialog, HistoryDialog } from './Library'
 import { PlanView } from './PlanView'
+import { MongoView } from './MongoView'
 import { Profiles } from './Profiles'
 import { RedisView } from './RedisView'
 import { Results } from './Results'
@@ -44,6 +45,7 @@ const QUESTIONS: Record<api.Risk, string> = {
 export function App() {
   const [profile, setProfile] = useState<api.Profile | null>(null)
   const [redis, setRedis] = useState<api.RedisProfile | null>(null)
+  const [mongo, setMongo] = useState<api.MongoProfile | null>(null)
   const [encrypted, setEncrypted] = useState<boolean | null>(null)
   const [readOnly, setReadOnly] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
@@ -105,6 +107,7 @@ export function App() {
   async function connected(next: api.AnyProfile, isEncrypted: boolean | null) {
     setEncrypted(isEncrypted)
     if (api.isRedis(next)) return setRedis(next)
+    if (api.isMongo(next)) return setMongo(next)
     setProfile(next as api.Profile)
     setReadOnly(next.read_only)
     setError('')
@@ -289,6 +292,7 @@ export function App() {
   }, [engine, tables, columns])
 
   if (redis) return <RedisView key={redis.id} profile={redis} encrypted={!!encrypted} onClose={() => setRedis(null)} />
+  if (mongo) return <MongoView key={mongo.id} profile={mongo} encrypted={!!encrypted} onClose={() => setMongo(null)} />
   if (!profile) return <Profiles onConnected={connected} />
   const where = api.describeTarget(profile.target)
   const manualLabel = tx.manual ? 'Transacciones manuales' : 'Confirma solo'

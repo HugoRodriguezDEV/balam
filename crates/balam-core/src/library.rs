@@ -9,7 +9,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqliteRow},
 };
 
-use crate::{Engine, Result, Risk, policy, profiles::Environment};
+use crate::{Engine, Kind, Result, Risk, policy, profiles::Environment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,8 +33,7 @@ pub struct Entry {
 
 pub struct NewEntry<'a> {
     pub sql: &'a str,
-    /// `None`: Redis, cuyos comandos no son SQL.
-    pub engine: Option<Engine>,
+    pub kind: Kind,
     pub profile_id: &'a str,
     pub profile: &'a str,
     pub environment: Environment,
@@ -61,9 +60,14 @@ pub struct Library {
 const DEFAULT_DAYS: i64 = 90;
 
 /// Escrituras que mencionan una contraseña, como `CREATE USER … PASSWORD`.
-fn sets_secret(sql: &str, engine: Option<Engine>) -> bool {
-    let Some(engine) = engine else {
-        return crate::redis_policy::sets_secret(sql);
+fn sets_secret(sql: &str, kind: Kind) -> bool {
+    let engine = match kind {
+        Kind::Redis => return crate::redis_policy::sets_secret(sql),
+        Kind::Mongo => return crate::mongo_policy::sets_secret(sql),
+        Kind::Postgres => Engine::Postgres,
+        Kind::Mysql => Engine::Mysql,
+        Kind::Mssql => Engine::Mssql,
+        Kind::Sqlite => Engine::Sqlite,
     };
     let lower = sql.to_lowercase();
     ["password", "identified", "secret", "passwd"]
@@ -139,7 +143,7 @@ impl Library {
 
     /// Devuelve `false` si no se guardó por contener una contraseña.
     pub async fn record(&mut self, e: NewEntry<'_>) -> Result<bool> {
-        if sets_secret(e.sql, e.engine) {
+        if sets_secret(e.sql, e.kind) {
             return Ok(false);
         }
         sqlx::query(

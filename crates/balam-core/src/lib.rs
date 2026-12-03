@@ -15,6 +15,9 @@ pub mod grid;
 pub mod import;
 pub mod jobs;
 pub mod library;
+pub mod mongo_db;
+pub mod mongo_policy;
+pub mod mongo_text;
 pub mod monitor;
 mod mssql;
 mod place;
@@ -32,7 +35,7 @@ pub mod users;
 use serde::{Deserialize, Serialize};
 
 pub use conn::{Canceller, Link, MAX_ROWS, QueryResult};
-pub use place::{Kind, NoSql, Place};
+pub use place::{Cluster, Kind, Mongo, NoSql, Place};
 pub use policy::Risk;
 pub use session::{Confirmation, Execution, Guard, Session, Transaction, TxState};
 
