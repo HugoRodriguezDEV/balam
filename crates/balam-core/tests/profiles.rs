@@ -66,6 +66,7 @@ fn profile(host: &str) -> Profile {
         critical: true,
         history: true,
         allow_plain: false,
+        supabase: None,
         team: None,
     }
 }
@@ -293,4 +294,48 @@ fn new_mongo_nodes_forget_the_password() {
     assert_eq!(now.target.cluster().unwrap().others, ["ajeno:27017"]);
     assert_eq!(store.password(&now).unwrap(), None);
     assert!(secrets.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn supabase_token_lives_only_in_the_keychain() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.json");
+    let keys = Memory::default();
+    let mut store = Store::open(&path, Box::new(keys.clone())).unwrap();
+    let p = profile("h");
+    store.save(p.clone(), None).unwrap();
+    let (one, two) = ("a".repeat(20), "b".repeat(20));
+    assert!(store.set_supabase(&p.id, Some(("corta", "ficha"))).is_err());
+    let now = store.set_supabase(&p.id, Some((&one, "ficha"))).unwrap();
+    assert_eq!(
+        store.supabase_token(&now).unwrap().as_deref(),
+        Some("ficha")
+    );
+    for text in [
+        std::fs::read_to_string(&path).unwrap(),
+        sharing::export(&[&now]).unwrap(),
+    ] {
+        assert!(!text.contains("ficha"), "{text}");
+    }
+    // Ni el proyecto va en el archivo del equipo, ni un servidor nuevo lo hereda.
+    let text = sharing::export(&[&now]).unwrap();
+    assert!(!text.contains(&one));
+    // Otro proyecto pide otro token, y borrar el perfil lo borra.
+    store.set_supabase(&p.id, Some((&two, "otra"))).unwrap();
+    assert_eq!(keys.0.lock().unwrap().len(), 1);
+    let moved = text.replace("\"host\": \"h\"", "\"host\": \"ajeno\"");
+    assert_ne!(moved, text);
+    let found = sharing::changes(&store, &moved).unwrap();
+    sharing::apply(&mut store, found[0].shared.clone()).unwrap();
+    assert_eq!(store.get(&p.id).unwrap().supabase, None);
+    assert!(keys.0.lock().unwrap().is_empty());
+    store.set_supabase(&p.id, Some((&one, "ficha"))).unwrap();
+    store.delete(&p.id).unwrap();
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    // Sin llavero no se guarda nada.
+    let mut store = Store::open(dir.path().join("q.json"), Box::new(Broken)).unwrap();
+    store.save(p.clone(), None).unwrap();
+    assert!(store.set_supabase(&p.id, Some((&one, "ficha"))).is_err());
+    assert_eq!(store.get(&p.id).unwrap().supabase, None);
 }

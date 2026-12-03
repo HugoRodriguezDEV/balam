@@ -64,9 +64,9 @@ El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o
 | 4.4b | Respaldos automáticos | 6 | ✅ |
 | 4.4c | Llamar Edge Functions con horario | 6 | ✅ |
 | 4.5 | Usuarios, roles y permisos granulares | 6 | ✅ |
-| 5.1 | Conectar un proyecto de Supabase | 8 | ❌ |
-| 5.2 | Ver Edge Functions | 8 | ❌ |
-| 5.3 | Publicar y eliminar Edge Functions | 8 | ❌ |
+| 5.1 | Conectar un proyecto de Supabase | 8 | ✅ probado solo con un servidor simulado |
+| 5.2 | Ver Edge Functions | 8 | ✅ probado solo con un servidor simulado |
+| 5.3 | Publicar y eliminar Edge Functions | 8 | ✅ probado solo con un servidor simulado |
 
 4.3b aparece en dos fases: la 3 cancela tus propias consultas y la 6, las de otras sesiones.
 

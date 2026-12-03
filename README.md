@@ -32,18 +32,19 @@
 - **Respaldo diario automático** con el programador del sistema (systemd, launchd o Task Scheduler), o a mano con `balam backup --profile <nombre>`. Guarda los últimos por cantidad o días, nunca borra el más nuevo, y un fallo se ve al abrir Balam. Solo se ha probado en Linux.
 - **Usuarios y permisos** en PostgreSQL, MySQL/MariaDB y SQL Server: crear usuarios y roles, dar y quitar lectura, escritura o administración viendo el SQL, y ver qué puede hacer cada quien y de dónde le viene. Quitarte permisos a ti mismo exige escribir tu nombre.
 - **Llama Edge Functions de Supabase con horario** usando `pg_cron` y `pg_net`; la llave va a Vault y no aparece en la vista previa.
+- **Administra Edge Functions de Supabase**: lista, código publicado, nombres de secretos, publicar desde una carpeta viendo las diferencias, y eliminar. Es opcional y por perfil. Todavía no se ha probado contra un proyecto real.
 - **MongoDB** en su propia vista: colecciones, índices y documentos en árbol o tabla, que se editan sin perder los tipos BSON. La consola lee la sintaxis común de `mongosh`. Acepta URI normal y `mongodb+srv`. Usa un usuario con el rol `read` cuando solo vayas a leer.
 - **Redis** (6 o posterior) en su propia vista: busca llaves con `SCAN`, ve y edita cada tipo sin perder el vencimiento, y una consola que clasifica cada comando. Redis no tiene sesión de solo lectura: además del bloqueo de Balam, usa un usuario con permisos de lectura.
 - **Actividad del servidor**: conexiones, quién bloquea a quién y memoria, con lo que cada motor informa. Detener otra sesión siempre se confirma y comprueba que siga siendo la misma. SQL Server solo permite cerrar la conexión.
 
 ## Tus datos
 
-Balam no tiene servidor, cuentas ni telemetría. Solo se conecta a las bases que configuras; CI comprueba que, al abrir sin perfiles, no usa la red.
+Balam no tiene servidor, cuentas ni telemetría. Solo se conecta a las bases que configuras y, si agregas un proyecto de Supabase a un perfil, a `api.supabase.com` solo al usar los botones de esa sección; CI comprueba que, al abrir sin perfiles, no usa la red.
 
 | Qué | Dónde |
 |---|---|
 | Perfiles (servidor, usuario, opciones; nunca contraseñas) | Linux: `~/.config/io.github.hugorodriguezdev.balam/profiles.json`<br>macOS: `~/Library/Application Support/io.github.hugorodriguezdev.balam/`<br>Windows: `%APPDATA%\io.github.hugorodriguezdev.balam\` |
-| Contraseñas, también las de SSH | Llavero del sistema, servicio `balam`. Sin llavero, Balam las pide cada vez |
+| Contraseñas, también las de SSH, y tokens de Supabase | Llavero del sistema, servicio `balam`. Sin llavero, Balam pide las contraseñas cada vez y no guarda tokens |
 | Historial (90 días por omisión) y favoritos | `library.db`, en la misma carpeta. Incluye el SQL tal como lo escribes; se puede borrar, limitar o desactivar por perfil |
 | Huellas de servidores SSH que aceptas | `~/.ssh/known_hosts`, el mismo de `ssh` |
 | Paleta elegida y posición de las tablas en los diagramas | Almacenamiento local de la ventana |

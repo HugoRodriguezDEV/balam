@@ -6,6 +6,7 @@ import { Icon } from './design/Icon'
 import type { IconName } from './design/icons'
 import { Jobs } from './Jobs'
 import { Monitor } from './Monitor'
+import { Supabase } from './Supabase'
 import { Transfer } from './Transfer'
 import { Users } from './Users'
 
@@ -34,6 +35,7 @@ const SECTIONS: { id: string; label: string; icon: IconName; body: (p: SectionPr
   { id: 'jobs', label: 'Tareas', icon: 'schedule', body: (p) => <Jobs {...p} /> },
   { id: 'users', label: 'Usuarios y permisos', icon: 'users', body: (p) => <Users {...p} /> },
   { id: 'monitor', label: 'Actividad', icon: 'monitor', body: (p) => <Monitor {...p} /> },
+  { id: 'supabase', label: 'Supabase', icon: 'function', body: (p) => <Supabase {...p} /> },
 ]
 
 export function Admin(props: AdminProps) {
@@ -44,7 +46,7 @@ export function Admin(props: AdminProps) {
   return (
     <div className="admin" hidden={props.hidden}>
       <div className="grid-bar">
-        {SECTIONS.map((s) => (
+        {SECTIONS.filter((s) => s.id !== 'supabase' || props.profile.target.engine === 'postgres').map((s) => (
           <button key={s.id} aria-pressed={section === s.id} onClick={() => setSection(s.id)}><Icon name={s.icon} />{s.label}</button>
         ))}
         <span className="push" />

@@ -49,6 +49,7 @@ fn profile(id: &str, target: Target) -> Profile {
         critical: true,
         history: false,
         allow_plain: false,
+        supabase: None,
         team: None,
     }
 }
