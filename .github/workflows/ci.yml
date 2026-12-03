@@ -72,7 +72,7 @@ jobs:
           # Por TCP: durante la preparación el servidor solo escucha en el socket.
           for _ in $(seq 60); do docker exec my8 mysql -h127.0.0.1 -ubalam -pbalam -e 'select 1' balam >/dev/null 2>&1 && break; sleep 2; done
           docker exec my8 mysql -h127.0.0.1 -uroot -pbalam -e "GRANT ALL ON *.* TO balam@'%'"
-          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup --test transfer --test copy --test monitor
+          cargo test --locked -p balam-core --test daily --test engines --test structure --test backup --test transfer --test copy --test compare --test monitor
         env:
           BALAM_TEST_MYSQL_PORT: 3308
           BALAM_TEST_TOOLS: ${{ runner.temp }}/tools8

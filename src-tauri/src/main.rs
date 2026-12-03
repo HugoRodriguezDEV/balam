@@ -13,7 +13,9 @@ use std::{
 use balam_core::{
     Canceller, Confirmation, Execution, Guard, Link, QueryResult, Session, Transaction, backup,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
+    compare::{self, Comparison},
     copy::{self, Copied},
+    data::{CellPair, Chosen, ColumnRef, Privacy, TableData},
     ddl::{self, Change as SchemaChange, DdlPlan, SchemaApplied},
     explain::Explained,
     export::{self, Format},
@@ -26,7 +28,7 @@ use balam_core::{
     sharing::{self, Change, SharedProfile},
     ssh::{Prompt, Prompter},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{Mutex, oneshot};
@@ -107,6 +109,9 @@ struct Current {
     /// Siempre se toma después de `session`.
     other: Mutex<Option<(Profile, Session)>>,
     other_canceller: StdMutex<Option<Arc<Canceller>>>,
+    /// Lo último que se comparó. La interfaz solo elige: el SQL se arma aquí.
+    comparison: Mutex<Option<Comparison>>,
+    data: Mutex<Vec<TableData>>,
 }
 
 impl Current {
@@ -116,7 +121,14 @@ impl Current {
         *self.guard.lock().unwrap() = Some(session.guard());
         let catalog = session.catalog().await.map_err(text)?;
         *self.catalog.lock().await = Some(catalog);
+        self.forget().await;
         Ok(())
+    }
+
+    /// Una comparación solo vale para las dos conexiones con que se hizo.
+    async fn forget(&self) {
+        *self.comparison.lock().await = None;
+        self.data.lock().await.clear();
     }
 }
 
@@ -644,6 +656,7 @@ async fn connect_other(
     let encrypted = session.encrypted().await.map_err(text)?;
     *current.other_canceller.lock().unwrap() = Some(session.canceller());
     let old = current.other.lock().await.replace((profile, session));
+    current.forget().await;
     if let Some((_, old)) = old {
         let _ = old.close().await;
     }
@@ -655,6 +668,7 @@ async fn disconnect_other(current: State<'_, Current>) -> Reply<()> {
     if let Some((_, other)) = current.other.lock().await.take() {
         let _ = other.close().await;
     }
+    current.forget().await;
     Ok(())
 }
 
@@ -706,6 +720,131 @@ async fn copy_data(
         .copy_from(source, &request, production, confirmation.as_ref())
         .await
         .map_err(text)
+}
+
+const NO_COMPARISON: &str = "Compara otra vez antes de continuar";
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Work {
+    Structure { ids: Vec<usize> },
+    Data { rows: Vec<Chosen> },
+}
+
+#[tauri::command]
+async fn compare_structure(current: State<'_, Current>) -> Reply<Comparison> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let other = current.other.lock().await;
+    let (_, source) = other.as_ref().ok_or(NO_OTHER)?;
+    let found = session.compare(source).await.map_err(text)?;
+    *current.comparison.lock().await = Some(found.clone());
+    Ok(found)
+}
+
+#[tauri::command]
+async fn compare_data(
+    tables: Vec<TableRef>,
+    allowed: Vec<ColumnRef>,
+    current: State<'_, Current>,
+) -> Reply<Vec<TableData>> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let mut other = current.other.lock().await;
+    let (from, source) = other.as_mut().ok_or(NO_OTHER)?;
+    let privacy = Privacy {
+        protect: from.environment == Environment::Production && !is_production(&current),
+        allowed,
+    };
+    let found = session
+        .compare_data(source, &tables, &privacy)
+        .await
+        .map_err(text)?;
+    *current.data.lock().await = found.clone();
+    Ok(found)
+}
+
+#[tauri::command]
+async fn row_pair(table: usize, row: usize, current: State<'_, Current>) -> Reply<Vec<CellPair>> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let mut other = current.other.lock().await;
+    let (_, source) = other.as_mut().ok_or(NO_OTHER)?;
+    let data = current.data.lock().await;
+    let data = data.get(table).ok_or(NO_COMPARISON)?;
+    session.row_pair(source, data, row).await.map_err(text)
+}
+
+async fn planned(work: &Work, current: &Current) -> Reply<(DdlPlan, String)> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let mut other = current.other.lock().await;
+    let (from, source) = other.as_mut().ok_or(NO_OTHER)?;
+    let plan = match work {
+        Work::Structure { ids } => {
+            let found = current.comparison.lock().await;
+            let found = found.as_ref().ok_or(NO_COMPARISON)?;
+            session.migration(found, ids).await
+        }
+        Work::Data { rows } => {
+            let data = current.data.lock().await;
+            session.data_migration(source, &data, rows).await
+        }
+    };
+    let (_, plan) = plan.map_err(text)?;
+    let to = current
+        .profile
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|p| p.name.clone());
+    let script = compare::script(
+        &plan,
+        session.target().engine(),
+        &from.name,
+        &to.unwrap_or_default(),
+    );
+    Ok((plan, script))
+}
+
+#[tauri::command]
+async fn plan_migration(work: Work, current: State<'_, Current>) -> Reply<DdlPlan> {
+    Ok(planned(&work, &current).await?.0)
+}
+
+#[tauri::command]
+async fn save_migration(work: Work, app: AppHandle, current: State<'_, Current>) -> Reply<bool> {
+    let (_, script) = planned(&work, &current).await?;
+    let Some(path) = save_dialog(app, "migracion.sql".into()).await? else {
+        return Ok(false);
+    };
+    std::fs::write(path, script).map_err(text)?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn migrate(
+    work: Work,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<SchemaApplied> {
+    let mut guard = current.session.lock().await;
+    let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+    let mut other = current.other.lock().await;
+    let (_, source) = other.as_mut().ok_or(NO_OTHER)?;
+    let c = confirmation.as_ref();
+    match work {
+        Work::Structure { ids } => {
+            let found = current.comparison.lock().await;
+            let found = found.as_ref().ok_or(NO_COMPARISON)?;
+            session.migrate(found, &ids, c).await
+        }
+        Work::Data { rows } => {
+            let data = current.data.lock().await;
+            session.migrate_data(source, &data, &rows, c).await
+        }
+    }
+    .map_err(text)
 }
 
 #[tauri::command]
@@ -1004,6 +1143,12 @@ fn main() {
             other_tables,
             plan_copy,
             copy_data,
+            compare_structure,
+            compare_data,
+            row_pair,
+            plan_migration,
+            save_migration,
+            migrate,
             schema,
             preview_schema,
             plan_schema,

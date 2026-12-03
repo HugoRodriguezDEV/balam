@@ -81,10 +81,16 @@ pub enum Change {
         #[serde(default)]
         concurrently: bool,
     },
+    /// SQL que armó el propio Balam al comparar. La interfaz no puede enviarlo.
+    #[serde(skip)]
+    Raw {
+        table: TableRef,
+        sql: String,
+    },
 }
 
 impl Change {
-    fn table(&self) -> &TableRef {
+    pub(crate) fn table(&self) -> &TableRef {
         match self {
             Self::CreateTable { table, .. }
             | Self::DropTable { table }
@@ -98,7 +104,8 @@ impl Change {
             | Self::AddForeignKey { table, .. }
             | Self::DropForeignKey { table, .. }
             | Self::CreateIndex { table, .. }
-            | Self::DropIndex { table, .. } => table,
+            | Self::DropIndex { table, .. }
+            | Self::Raw { table, .. } => table,
         }
     }
 }
@@ -130,7 +137,7 @@ impl DdlPlan {
             .to_owned()
     }
 
-    fn push(&mut self, sql: impl Into<String>) {
+    pub(crate) fn push(&mut self, sql: impl Into<String>) {
         self.steps.push(Step {
             sql: sql.into(),
             outside: false,
@@ -248,6 +255,25 @@ fn column(c: &ColumnDef, e: Engine) -> Result<String> {
     Ok(sql + tail)
 }
 
+/// La secuencia de un `serial` nace con su columna.
+pub(crate) fn serial(table: &str, c: &mut ColumnDef) {
+    let own = format!("{table}_{}_seq", c.name);
+    let is_own = c
+        .default
+        .as_ref()
+        .is_some_and(|d| d.starts_with("nextval(") && d.replace('"', "").contains(&own));
+    let kind = match c.kind.as_str() {
+        "smallint" => "smallserial",
+        "integer" => "serial",
+        "bigint" => "bigserial",
+        _ => return,
+    };
+    if is_own {
+        c.kind = kind.into();
+        c.default = None;
+    }
+}
+
 /// Los cambios que vuelven a crear estas tablas: primero ellas, luego sus índices y relaciones.
 pub fn recreate(model: &[TableSchema]) -> Vec<Change> {
     let mut out: Vec<Change> = Vec::new();
@@ -258,22 +284,7 @@ pub fn recreate(model: &[TableSchema]) -> Vec<Change> {
     for t in model {
         let mut columns = t.columns.clone();
         for c in &mut columns {
-            // La secuencia de un `serial` nace con la tabla.
-            let own = format!("{}_{}_seq", t.name, c.name);
-            let serial = c
-                .default
-                .as_ref()
-                .is_some_and(|d| d.starts_with("nextval(") && d.replace('"', "").contains(&own));
-            let kind = match c.kind.as_str() {
-                "smallint" => "smallserial",
-                "integer" => "serial",
-                "bigint" => "bigserial",
-                _ => continue,
-            };
-            if serial {
-                c.kind = kind.into();
-                c.default = None;
-            }
+            serial(&t.name, c);
         }
         out.push(Change::CreateTable {
             table: at(t),
@@ -401,6 +412,7 @@ fn one(e: Engine, model: &[TableSchema], change: &Change, plan: &mut DdlPlan) ->
             }
             plan.push(format!("CREATE TABLE {t} (\n  {}\n)", parts.join(",\n  ")));
         }
+        Change::Raw { sql, .. } => plan.push(sql),
         Change::DropTable { .. } => plan.push(format!("DROP TABLE {t}")),
         Change::RenameTable { to, .. } => {
             if to.trim().is_empty() {
@@ -569,6 +581,15 @@ fn create_index(t: &TableRef, index: &Index, concurrently: bool, e: Engine) -> R
             quote(&index.name, e),
             columns.join(", ")
         ));
+    }
+    if let (Some(sql), false) = (&index.definition, concurrently) {
+        return Ok(sql.clone());
+    }
+    if index.columns.iter().any(|c| c.name == "(expresión)") {
+        return Err(Error::Other(format!(
+            "{} es un índice sobre una expresión: créalo con SQL.",
+            index.name
+        )));
     }
     let method = match &index.method {
         Some(m) if m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => m.as_str(),
@@ -803,6 +824,15 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
         }
     }
     let x = &mut model[i];
+    if matches!(
+        change,
+        Change::RenameTable { .. } | Change::RenameColumn { .. }
+    ) {
+        // Todavía menciona el nombre viejo.
+        for i in &mut x.indexes {
+            i.definition = None;
+        }
+    }
     match change {
         Change::DropTable { .. } => {
             model.remove(i);
@@ -853,7 +883,7 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
             .retain(|k| k.name != key.name || k.columns != key.columns),
         Change::CreateIndex { index, .. } => x.indexes.push(index.clone()),
         Change::DropIndex { index, .. } => x.indexes.retain(|k| k.name != *index),
-        Change::CreateTable { .. } => {}
+        Change::CreateTable { .. } | Change::Raw { .. } => {}
     }
 }
 
@@ -861,7 +891,7 @@ fn evolve(model: &mut Vec<TableSchema>, change: &Change) {
 
 /// SQLite casi no tiene `ALTER TABLE`. Se parte del `CREATE TABLE` original, para conservar lo que
 /// el modelo no conoce (CHECK, COLLATE, columnas calculadas), y se ensaya en una base en memoria.
-async fn sqlite_plan(catalog: &mut Catalog, changes: &[Change]) -> Result<DdlPlan> {
+pub(crate) async fn sqlite_plan(catalog: &mut Catalog, changes: &[Change]) -> Result<DdlPlan> {
     let mut plan = DdlPlan {
         atomic: true,
         ..DdlPlan::default()
@@ -1147,10 +1177,20 @@ impl Session {
         if plan.steps.is_empty() {
             return Err(Error::Other("No hay cambios.".into()));
         }
+        self.apply_plan(changes, &plan, confirmation).await
+    }
+
+    pub(crate) async fn apply_plan(
+        &mut self,
+        changes: &[Change],
+        plan: &DdlPlan,
+        confirmation: Option<&Confirmation>,
+    ) -> Result<SchemaApplied> {
         let destructive = changes.iter().any(|c| {
             matches!(
                 c,
-                Change::DropTable { .. }
+                Change::Raw { .. }
+                    | Change::DropTable { .. }
                     | Change::DropColumn { .. }
                     | Change::AlterColumn { .. }
                     | Change::DropPrimaryKey { .. }
@@ -1180,9 +1220,9 @@ impl Session {
         let running = canceller.start();
         self.conn.run(before).await?;
         let mut applied: Vec<&Step> = Vec::new();
-        let result = self.run_plan(&plan, &mut applied).await;
+        let result = self.run_plan(plan, &mut applied).await;
         drop(running);
-        if result.is_err() && e != Engine::Mysql {
+        if result.is_err() && (plan.atomic || e != Engine::Mysql) {
             // Sin transacción abierta falla, y no importa.
             let _ = self.conn.run("ROLLBACK").await;
             if e == Engine::Sqlite {

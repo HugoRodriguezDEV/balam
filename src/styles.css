@@ -349,6 +349,14 @@ button[aria-pressed='true'] { border-color: var(--accent); }
 .admin-stack > .route { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: var(--space-4); padding: var(--space-3) 0; background: var(--bg); border-bottom: 1px solid var(--border); }
 .admin-stack > .route section + section { padding-top: 0; border-top: 0; }
 .admin-stack.wide, .admin-stack.wide section { max-width: none; }
+.differences { display: grid; gap: 4px; list-style: none; max-height: 60vh; overflow: auto; }
+.differences > li { padding: 8px 10px; background: var(--panel); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.differences details { display: block; margin-top: 4px; }
+.admin pre.scroll { margin: 0; padding: 8px; font: var(--text-xs) / 1.6 var(--mono); }
+.differences small, .differences .check small { color: var(--muted); }
+.differences pre { max-height: 220px; margin: 6px 0 0; overflow: auto; font: var(--text-xs) / 1.5 var(--mono); white-space: pre-wrap; }
+.versions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.admin-table tr.odd td { color: var(--warning); }
 .admin-table button { height: 26px; font-size: var(--text-xs); }
 .admin-table .buttons { flex-wrap: nowrap; }
 .lock-tree { display: grid; gap: 8px; list-style: none; }

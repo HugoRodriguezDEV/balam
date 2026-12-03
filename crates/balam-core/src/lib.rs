@@ -2,8 +2,10 @@
 
 pub mod backup;
 pub mod catalog;
+pub mod compare;
 mod conn;
 pub mod copy;
+pub mod data;
 pub mod ddl;
 pub mod explain;
 pub mod export;
