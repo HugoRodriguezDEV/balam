@@ -238,6 +238,24 @@ export const otherTables = () => invoke<Table[]>('other_tables')
 export const planCopy = (tables: TableRef[]) => invoke<TablePlan[]>('plan_copy', { tables })
 export const copyData = (request: { tables: TablePlan[]; replace: boolean; waiver: string }, confirmation: Confirmation | null) =>
   invoke<Copied | Question>('copy_data', { request, confirmation })
+export type Activity = {
+  id: number
+  mark: string
+  user: string
+  origin: string
+  database: string
+  state: string
+  seconds: number
+  query: string
+  wait: string | null
+  blocked_by: number[]
+  lock: string | null
+}
+export type Memory = { metrics: { name: string; value: string; bytes: number | null }[]; notes: string[] }
+export const getActivity = () => invoke<{ sessions: Activity[]; notes: string[] }>('activity')
+export const getMemory = () => invoke<Memory>('memory')
+export const stopSession = (seen: Activity, how: 'query' | 'connection', typed: string) =>
+  invoke<void>('stop_session', { seen, how, typed })
 export const getHistory = (environment: Environment | null, search: string) =>
   invoke<{ entries: Entry[]; days: number }>('history', { environment, search })
 export const setHistoryDays = (days: number) => invoke<void>('set_history_days', { days })

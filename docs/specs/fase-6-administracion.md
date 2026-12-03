@@ -53,18 +53,18 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 ### 6.2 Monitoreo
 
 **4.3a Conexiones y consultas activas**
-- [ ] Usuario, origen, base, estado, duración y consulta; se actualiza cada 5 segundos y se puede pausar.
+- [x] Usuario, origen, base, estado, duración y consulta; se actualiza cada 5 segundos y se puede pausar.
 
 **4.3b Cancelar consultas de otras sesiones**
-- [ ] Distingue "cancelar consulta" de "cerrar conexión"; siempre confirma y vuelve a comprobar que sea la misma consulta.
+- [x] Distingue "cancelar consulta" de "cerrar conexión"; siempre confirma y vuelve a comprobar que sea la misma consulta.
 
 **4.3c Uso de memoria**
-- [ ] Muestra lo que cada motor expone por SQL, con su nombre exacto.
-- [ ] Donde no hay memoria total del servidor (por ejemplo, PostgreSQL estándar), lo dice y muestra la memoria compartida configurada. No estima.
+- [x] Muestra lo que cada motor expone por SQL, con su nombre exacto.
+- [x] Donde no hay memoria total del servidor (por ejemplo, PostgreSQL estándar), lo dice y muestra la memoria compartida configurada. No estima.
 
 **4.3d Bloqueos**
-- [ ] Árbol de quién bloquea a quién, con objeto, tipo y espera.
-- [ ] Sin permisos suficientes, indica cuál falta.
+- [x] Árbol de quién bloquea a quién, con objeto, tipo y espera.
+- [x] Sin permisos suficientes, indica cuál falta.
 
 ### 6.3 Comparación y migración
 

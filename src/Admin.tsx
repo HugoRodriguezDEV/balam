@@ -3,6 +3,7 @@ import * as api from './api'
 import { Copy } from './Copy'
 import { Icon } from './design/Icon'
 import type { IconName } from './design/icons'
+import { Monitor } from './Monitor'
 import { Transfer } from './Transfer'
 
 export type AdminProps = {
@@ -26,6 +27,7 @@ export type SectionProps = AdminProps & { other: Other | null; setOther: (o: Oth
 const SECTIONS: { id: string; label: string; icon: IconName; body: (p: SectionProps) => React.ReactNode }[] = [
   { id: 'transfer', label: 'Respaldos y archivos', icon: 'backup', body: (p) => <Transfer {...p} /> },
   { id: 'copy', label: 'Copiar entre entornos', icon: 'copy', body: (p) => <Copy {...p} /> },
+  { id: 'monitor', label: 'Actividad', icon: 'monitor', body: (p) => <Monitor {...p} /> },
 ]
 
 export function Admin(props: AdminProps) {

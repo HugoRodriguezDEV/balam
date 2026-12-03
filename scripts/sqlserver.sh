@@ -17,3 +17,4 @@ sql "CREATE DATABASE balam" || { docker logs $name | tail -20; exit 1; }
 sql "CREATE LOGIN balam WITH PASSWORD = 'balam', CHECK_POLICY = OFF, DEFAULT_DATABASE = balam"
 sql "USE balam; CREATE USER balam FOR LOGIN balam; ALTER ROLE db_owner ADD MEMBER balam"
 sql "ALTER SERVER ROLE dbcreator ADD MEMBER balam" # para probar la restauración
+sql "GRANT VIEW SERVER STATE TO balam; GRANT ALTER ANY CONNECTION TO balam" # para probar el monitoreo
