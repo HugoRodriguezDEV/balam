@@ -481,7 +481,11 @@ async fn safeguards() {
             critical: true,
         };
         let mut s = Session::connect(&target, "balam", guard).await.unwrap();
-        assert!(matches!(apply(&mut s, &drop).await, Err(Error::WrongName)));
+        let refused = apply(&mut s, &drop).await;
+        assert!(
+            matches!(refused, Err(Error::WrongName)),
+            "{target:?}: {refused:?}"
+        );
         s.close().await.unwrap();
         let mut s = open(&target).await;
         done(&mut s, &drop).await;

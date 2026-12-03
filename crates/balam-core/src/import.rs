@@ -397,7 +397,11 @@ pub(crate) async fn attempt(conn: &mut Conn, s: &Stmt, e: Engine) -> Result<Opti
             conn.run(p.release).await?;
             Ok(None)
         }
-        Err(error @ (Error::Database(sqlx::Error::Database(_)) | Error::Other(_))) => {
+        Err(
+            error @ (Error::Database(sqlx::Error::Database(_))
+            | Error::Other(_)
+            | Error::Deadlock(_)),
+        ) => {
             if e == Engine::Mssql {
                 let state = conn.run("SELECT XACT_STATE()").await?.rows;
                 if state[0][0].as_deref() != Some("1") {
