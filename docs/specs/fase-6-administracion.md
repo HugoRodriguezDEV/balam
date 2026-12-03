@@ -69,20 +69,22 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 ### 6.3 Comparación y migración
 
 **4.1a Comparar estructura**
-- [ ] Tablas, columnas, tipos, llaves, índices, vistas, funciones y procedimientos entre dos perfiles del mismo motor.
-- [ ] La comparación solo lee en ambos lados.
+- [x] Tablas, columnas, tipos, llaves, índices, vistas, funciones y procedimientos entre dos perfiles del mismo motor.
+- [x] La comparación solo lee en ambos lados.
 
 **4.1b Comparar datos**
-- [ ] Por llave primaria o única: filas nuevas, distintas y faltantes.
-- [ ] Compara por bloques con sumas de verificación para no transferir tablas completas.
-- [ ] Sin llave, la tabla se omite y se explica.
+- [x] Por llave primaria o única: filas nuevas, distintas y faltantes.
+- [x] Compara por bloques con sumas de verificación para no transferir tablas completas.
+- [x] Sin llave, la tabla se omite y se explica.
+- [x] Con producción como origen y otro entorno como destino, las columnas que parecen personales quedan fuera salvo que se elijan una por una; siempre se ven las que sí se comparan.
+- [x] Guarda hasta 1000 diferencias por tabla y dice si hay más.
 
 **4.1c Scripts de migración**
-- [ ] Se eligen diferencias una por una; el script respeta dependencias.
-- [ ] Lo destructivo viene desmarcado y separado; un posible renombrado se pregunta.
-- [ ] Se guarda como archivo o se ejecuta con la compuerta de la fase 2.
-- [ ] Antes de ejecutar se comprueba que el destino no cambió desde la comparación.
-- [ ] En CI, aplicar el script completo deja la comparación de estructura vacía.
+- [x] Se eligen diferencias una por una; el script respeta dependencias.
+- [x] Lo destructivo viene desmarcado y separado; un posible renombrado se pregunta.
+- [x] Se guarda como archivo o se ejecuta con la compuerta de la fase 2.
+- [x] Antes de ejecutar se comprueba que el destino no cambió desde la comparación.
+- [x] En CI, aplicar el script completo deja la comparación de estructura vacía.
 
 ### 6.4 Tareas y permisos
 

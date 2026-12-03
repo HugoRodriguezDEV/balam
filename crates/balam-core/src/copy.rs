@@ -166,10 +166,28 @@ pub fn looks_personal(name: &str, kind: &str) -> bool {
         "contacto",
         "contact",
     ];
+    // Con un número dentro son una llave; con texto, casi siempre un nombre.
+    const PEOPLE: &[&str] = &[
+        "cliente",
+        "customer",
+        "client",
+        "persona",
+        "person",
+        "paciente",
+        "patient",
+        "empleado",
+        "employee",
+        "alumno",
+        "student",
+        "contratante",
+        "titular",
+        "owner",
+    ];
     let words = words(name);
     let whole = words.concat();
     let kind = kind.to_lowercase();
     words.iter().any(|w| EXACT.contains(&w.as_str()))
+        || is_text(&kind) && words.iter().any(|w| PEOPLE.contains(&w.as_str()))
         || PARTS.iter().any(|p| whole.contains(p))
         // Pueden llevar cualquier cosa dentro.
         || ["json", "xml", "inet"].iter().any(|k| kind.contains(k))
@@ -227,21 +245,21 @@ pub(crate) fn is_identity(c: &ColumnDef) -> bool {
         .is_some_and(|g| g.to_uppercase().contains("IDENTITY"))
 }
 
-async fn model(s: &Session) -> Result<Vec<TableSchema>> {
+pub(crate) async fn model(s: &Session) -> Result<Vec<TableSchema>> {
     let mut catalog = s.catalog().await?;
     let model = catalog.schema(None).await;
     let _ = catalog.close().await;
     model
 }
 
-fn find<'a>(model: &'a [TableSchema], t: &TableRef) -> Option<&'a TableSchema> {
+pub(crate) fn find<'a>(model: &'a [TableSchema], t: &TableRef) -> Option<&'a TableSchema> {
     model
         .iter()
         .find(|m| m.schema == t.schema && m.name == t.name)
 }
 
 /// Primero las tablas a las que otras apuntan.
-fn sorted(model: &[TableSchema], tables: &[TablePlan]) -> Result<Vec<usize>> {
+pub(crate) fn sorted(model: &[TableSchema], tables: &[TablePlan]) -> Result<Vec<usize>> {
     let place: HashMap<_, _> = tables
         .iter()
         .enumerate()
@@ -669,6 +687,8 @@ mod tests {
             assert!(!looks_personal(name, "int"), "{name}");
         }
         assert!(looks_personal("datos", "jsonb"));
+        assert!(looks_personal("cliente", "varchar(80)"));
+        assert!(!looks_personal("cliente", "integer"));
     }
 
     #[test]

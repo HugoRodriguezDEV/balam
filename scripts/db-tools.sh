@@ -10,6 +10,7 @@ wrap() { # nombre, imagen, orden
 }
 wrap pg_dump "$pg" pg_dump
 wrap pg_restore "$pg" pg_restore
+wrap psql "$pg" psql
 case $my in
   mysql:*) wrap mysqldump "$my" mysqldump; wrap mysql "$my" mysql ;;
   *) wrap mysqldump "$my" mariadb-dump; wrap mysql "$my" mariadb ;;

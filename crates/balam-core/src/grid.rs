@@ -70,7 +70,7 @@ pub struct GridColumn {
     pub(crate) binary: bool,
     /// Tipo sin longitud: convertir a `varchar(3)` recortaría el texto sin avisar.
     #[serde(skip)]
-    cast: String,
+    pub(crate) cast: String,
 }
 
 /// `null`, texto o `{ "binary": "0x…" }`: los tres se distinguen en la interfaz.
@@ -382,7 +382,7 @@ pub(crate) fn table_name(t: &TableRef, e: Engine) -> String {
 }
 
 /// Expresión que devuelve la columna como texto, igual al leer y al comparar.
-fn as_text(c: &GridColumn, e: Engine) -> String {
+pub(crate) fn as_text(c: &GridColumn, e: Engine) -> String {
     let name = quote(&c.name, e);
     match e {
         Engine::Postgres => format!("{name}::text"),
@@ -410,7 +410,7 @@ fn shortest(text: String, cast: &str) -> String {
 }
 
 /// Formatos sin pérdida y que no dependen del idioma de la sesión.
-fn mssql_style(kind: &str) -> &'static str {
+pub(crate) fn mssql_style(kind: &str) -> &'static str {
     match kind.split('(').next().unwrap_or_default() {
         "date" | "time" | "datetime" | "datetime2" | "smalldatetime" | "datetimeoffset" => ", 121",
         "float" | "real" => ", 3",

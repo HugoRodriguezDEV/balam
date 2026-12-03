@@ -238,6 +238,39 @@ export const otherTables = () => invoke<Table[]>('other_tables')
 export const planCopy = (tables: TableRef[]) => invoke<TablePlan[]>('plan_copy', { tables })
 export const copyData = (request: { tables: TablePlan[]; replace: boolean; waiver: string }, confirmation: Confirmation | null) =>
   invoke<Copied | Question>('copy_data', { request, confirmation })
+export type Difference = {
+  id: number
+  object: string
+  text: string
+  source: string | null
+  target: string | null
+  destructive: boolean
+  replaces: number[]
+  problem: string | null
+}
+export type Comparison = { differences: Difference[]; notes: string[] }
+export type RowDifference = { kind: 'new' | 'different' | 'missing'; key: (string | null)[] }
+export type TableData = {
+  table: TableRef
+  key: string[]
+  counts: [number, number]
+  rows: RowDifference[]
+  more: boolean
+  skipped: string | null
+  notes: string[]
+  compared: string[]
+  personal: string[]
+}
+export type CellPair = { column: string; source: string | null; target: string | null; same: boolean }
+export type MigrationWork = { kind: 'structure'; ids: number[] } | { kind: 'data'; rows: { table: number; rows: number[] }[] }
+export const compareStructure = () => invoke<Comparison>('compare_structure')
+export const compareData = (tables: TableRef[], allowed: { table: TableRef; column: string }[]) =>
+  invoke<TableData[]>('compare_data', { tables, allowed })
+export const rowPair = (table: number, row: number) => invoke<CellPair[]>('row_pair', { table, row })
+export const planMigration = (work: MigrationWork) => invoke<SchemaPlan>('plan_migration', { work })
+export const saveMigration = (work: MigrationWork) => invoke<boolean>('save_migration', { work })
+export const migrate = (work: MigrationWork, confirmation: Confirmation | null) =>
+  invoke<SchemaApplied>('migrate', { work, confirmation })
 export type Activity = {
   id: number
   mark: string

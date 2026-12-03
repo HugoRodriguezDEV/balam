@@ -132,6 +132,10 @@ pub struct Index {
     /// PostgreSQL deja inválido un índice `CONCURRENTLY` que falló.
     #[serde(default)]
     pub invalid: bool,
+    /// Cómo lo escribe el motor: conserva las expresiones y opciones que el modelo no separa.
+    /// No sale a la interfaz ni se acepta de ella.
+    #[serde(skip)]
+    pub definition: Option<String>,
     #[serde(default)]
     pub bytes: Option<u64>,
     /// Veces que el motor lo usó desde que reinició sus estadísticas.
@@ -252,6 +256,7 @@ impl Catalog {
                     constraint: yes(&r, 7),
                     invalid: yes(&r, 8),
                     method: r[9].clone(),
+                    definition: r[12].clone(),
                     ..Index::default()
                 });
             }
@@ -349,7 +354,7 @@ const PG: [&str; 3] = [
      WHERE k.contype IN ('p', 'f') ORDER BY 1, 2, 3, 4, u.i",
     "SELECT n.nspname, c.relname, x.relname, COALESCE(a.attname, pg_get_indexdef(i.indexrelid, u.i::int, true)), u.i <= i.indnkeyatts AND (i.indoption[u.i - 1] & 1) = 1, \
      i.indisunique, pg_get_expr(i.indpred, i.indrelid), EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid AND k.contype IN ('u', 'x')), NOT i.indisvalid, \
-     NULLIF(m.amname, 'btree'), u.i > i.indnkeyatts, NULL::int \
+     NULLIF(m.amname, 'btree'), u.i > i.indnkeyatts, NULL::int, pg_get_indexdef(i.indexrelid) \
      FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_class x ON x.oid = i.indexrelid JOIN pg_am m ON m.oid = x.relam JOIN pg_namespace n ON n.oid = c.relnamespace \
      CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY u(n, i) \
      LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = u.n AND u.n > 0 \
@@ -377,7 +382,7 @@ const MYSQL: [&str; 3] = [
        ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name \
      WHERE k.table_schema = DATABASE() AND (k.constraint_name = 'PRIMARY' OR k.referenced_table_name IS NOT NULL) ORDER BY 1, 2, 3, 4, k.ordinal_position",
     "SELECT table_schema, table_name, index_name, COALESCE(column_name, '(expresión)'), COALESCE(collation = 'D', 0), non_unique = 0, NULL, 0, 0, \
-     IF(index_type = 'BTREE', NULL, index_type), 0, sub_part \
+     IF(index_type = 'BTREE', NULL, index_type), 0, sub_part, NULL \
      FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name <> 'PRIMARY' ORDER BY 1, 2, 3, seq_in_index",
 ];
 
@@ -399,7 +404,7 @@ const MSSQL: [&str; 3] = [
      JOIN sys.columns c ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id \
      JOIN sys.columns rc ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id ORDER BY 1, 2, 3, 4, n",
     "SELECT SCHEMA_NAME(o.schema_id), o.name, i.name, c.name, k.is_descending_key, i.is_unique, i.filter_definition, i.is_unique_constraint, i.is_disabled, \
-     NULLIF(i.type_desc, 'NONCLUSTERED'), k.is_included_column, NULL \
+     NULLIF(i.type_desc, 'NONCLUSTERED'), k.is_included_column, NULL, NULL \
      FROM sys.indexes i JOIN sys.tables o ON o.object_id = i.object_id JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id \
      JOIN sys.columns c ON c.object_id = k.object_id AND c.column_id = k.column_id \
      WHERE i.is_primary_key = 0 AND i.name IS NOT NULL AND i.type > 0 AND o.is_ms_shipped = 0 ORDER BY 1, 2, 3, k.is_included_column, k.key_ordinal, k.index_column_id",
@@ -415,7 +420,7 @@ const SQLITE: [&str; 3] = [
      UNION ALL SELECT 'main', m.name, 'f', CAST(f.id AS TEXT), f.\"from\", 'main', f.\"table\", f.\"to\", f.on_delete, f.on_update, f.seq \
        FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table') ORDER BY t, k, CAST(id AS INTEGER), n",
     "SELECT 'main', m.name, i.name, COALESCE(c.name, '(expresión)'), c.\"desc\", i.\"unique\", \
-     CASE WHEN i.partial THEN TRIM(SUBSTR(x.sql, INSTR(UPPER(x.sql), ' WHERE ') + 7)) END, i.origin = 'u', 0, NULL, 0, NULL \
+     CASE WHEN i.partial THEN TRIM(SUBSTR(x.sql, INSTR(UPPER(x.sql), ' WHERE ') + 7)) END, i.origin = 'u', 0, NULL, 0, NULL, x.sql \
      FROM sqlite_master m JOIN pragma_index_list(m.name) i JOIN pragma_index_xinfo(i.name) c LEFT JOIN sqlite_master x ON x.type = 'index' AND x.name = i.name \
      WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND i.origin <> 'pk' AND c.key = 1 ORDER BY m.name, i.name, c.seqno",
 ];
