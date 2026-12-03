@@ -185,7 +185,7 @@ async fn calls_a_function_on_schedule() {
         String::from_utf8(text).unwrap()
     });
 
-    let key = "inventada-secreta-123";
+    let key = "llave-de-prueba";
     let mut call = EdgeCall {
         name: "saluda".into(),
         when: When::Cron {
