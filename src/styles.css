@@ -348,3 +348,9 @@ button[aria-pressed='true'] { border-color: var(--accent); }
 .admin-body:has(.route) { padding-top: 0; }
 .admin-stack > .route { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: var(--space-4); padding: var(--space-3) 0; background: var(--bg); border-bottom: 1px solid var(--border); }
 .admin-stack > .route section + section { padding-top: 0; border-top: 0; }
+.admin-stack.wide, .admin-stack.wide section { max-width: none; }
+.admin-table button { height: 26px; font-size: var(--text-xs); }
+.admin-table .buttons { flex-wrap: nowrap; }
+.lock-tree { display: grid; gap: 8px; list-style: none; }
+.lock-tree li { display: grid; gap: 6px; padding: 10px; background: var(--panel); border: 1px solid var(--border); }
+.lock-tree pre { margin: 0; max-height: 90px; overflow: auto; white-space: pre-wrap; font: var(--text-xs) var(--mono); color: var(--muted); }

@@ -20,6 +20,7 @@ use balam_core::{
     grid::{Applied, Edit, Page, PageRequest, TableRef},
     import::{self, Imported},
     library::{Entry, Favorite, Library, NewEntry, Outcome},
+    monitor::{Activity, Memory, Snapshot, Stop},
     profiles::{Environment, Keychain, Profile, Store},
     schema::{ForeignKey, TableSchema},
     sharing::{self, Change, SharedProfile},
@@ -100,6 +101,8 @@ struct Current {
     cancelled: AtomicBool,
     catalog: Mutex<Option<Catalog>>,
     profile: StdMutex<Option<Profile>>,
+    /// Las protecciones de la sesión, para consultarlas aunque esté ocupada.
+    guard: StdMutex<Option<Guard>>,
     /// Otra conexión, solo para leer: el origen de una copia o de una comparación.
     /// Siempre se toma después de `session`.
     other: Mutex<Option<(Profile, Session)>>,
@@ -110,6 +113,7 @@ impl Current {
     /// Después de abrir o reemplazar la conexión.
     async fn adopt(&self, session: &Session) -> Reply<()> {
         *self.canceller.lock().unwrap() = Some(session.canceller());
+        *self.guard.lock().unwrap() = Some(session.guard());
         let catalog = session.catalog().await.map_err(text)?;
         *self.catalog.lock().await = Some(catalog);
         Ok(())
@@ -705,6 +709,34 @@ async fn copy_data(
 }
 
 #[tauri::command]
+async fn activity(current: State<'_, Current>) -> Reply<Snapshot> {
+    catalog!(current, c => c.activity())
+}
+
+#[tauri::command]
+async fn memory(current: State<'_, Current>) -> Reply<Memory> {
+    catalog!(current, c => c.memory())
+}
+
+/// Va por la conexión del explorador: la propia puede ser justo la que está esperando.
+#[tauri::command]
+async fn stop_session(
+    seen: Activity,
+    how: Stop,
+    typed: String,
+    current: State<'_, Current>,
+) -> Reply<()> {
+    let guard = current.guard.lock().unwrap().ok_or(NOT_CONNECTED)?;
+    let mut catalog = current.catalog.lock().await;
+    let catalog = catalog.as_mut().ok_or(NOT_CONNECTED)?;
+    let database = catalog.database();
+    catalog
+        .stop(&seen, how, guard, &typed, &database)
+        .await
+        .map_err(text)
+}
+
+#[tauri::command]
 async fn schema(current: State<'_, Current>) -> Reply<Vec<TableSchema>> {
     catalog!(current, c => c.schema(None))
 }
@@ -964,6 +996,9 @@ fn main() {
             restore,
             backup_on_server,
             restore_on_server,
+            activity,
+            memory,
+            stop_session,
             connect_other,
             disconnect_other,
             other_tables,

@@ -10,6 +10,7 @@ pub mod export;
 pub mod grid;
 pub mod import;
 pub mod library;
+pub mod monitor;
 mod mssql;
 pub mod policy;
 pub mod profiles;

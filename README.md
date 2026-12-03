@@ -27,6 +27,7 @@
 - **Exporta e importa** SQL, CSV, JSON y Excel. Un millón de filas CSV no se cargan en memoria; importar es todo o nada y dice qué filas rechazó el servidor.
 - **Respalda y restaura** con `pg_dump`, `mysqldump` o `mariadb-dump` (deben estar instalados), con una copia verificada en SQLite, o en el disco del servidor con SQL Server. Restaurar exige una base vacía o nueva.
 - **Copia datos entre entornos** del mismo motor. De producción hacia afuera, enmascara u omite por omisión las columnas que parecen personales, y lista todas antes de copiar.
+- **Actividad del servidor**: conexiones, quién bloquea a quién y memoria, con lo que cada motor informa. Detener otra sesión siempre se confirma y comprueba que siga siendo la misma. SQL Server solo permite cerrar la conexión.
 
 ## Tus datos
 

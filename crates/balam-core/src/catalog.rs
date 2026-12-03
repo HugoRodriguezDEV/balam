@@ -89,6 +89,11 @@ impl Catalog {
         })
     }
 
+    /// Lo que hay que escribir para confirmar algo destructivo.
+    pub fn database(&self) -> String {
+        self.conn.link.target.database_name()
+    }
+
     pub(crate) fn engine(&self) -> Engine {
         self.engine
     }
