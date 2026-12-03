@@ -474,6 +474,16 @@ impl Canceller {
         self.asked.load(Ordering::SeqCst)
     }
 
+    /// Tras cancelar, el error del servidor puede ser cualquier otro. Los de conexión se conservan.
+    pub(crate) fn explain(&self, error: Error, text: &str) -> Error {
+        match error {
+            Error::Database(sqlx::Error::Database(_)) | Error::Other(_) if self.cancelled() => {
+                Error::Other(text.into())
+            }
+            error => error,
+        }
+    }
+
     /// `false` si no había nada que cancelar.
     pub async fn cancel(&self) -> Result<bool> {
         if !self.running.load(Ordering::SeqCst) {

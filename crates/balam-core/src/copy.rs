@@ -414,7 +414,8 @@ impl Session {
             }
             Ok::<_, Error>(())
         }
-        .await;
+        .await
+        .map_err(|error| a.explain(error, "Copia cancelada. No se guardó nada."));
         drop(running);
         let _ = source.thaw().await;
         let open = self.transaction().manual;
