@@ -44,6 +44,7 @@ export type AnyProfile = {
   critical: boolean
   history: boolean
   allow_plain: boolean
+  supabase?: string
   team: SharedProfile | null
 }
 export type Profile = AnyProfile & { target: Target }
@@ -364,6 +365,18 @@ export const mongoEdit = (db: string, collection: string, edit: MongoEdit, confi
   invoke<null | Question>('mongo_edit', { db, collection, edit, confirmation })
 export const mongoAllowWrites = (typed: string) => invoke<void>('mongo_allow_writes', { typed })
 export const parseMongoUri = (uri: string) => invoke<{ target: Server & { cluster: Cluster }; password: string; ignored: string[] }>('parse_mongo_uri', { uri })
+export type EdgeFunction = { slug: string; name: string; status: string; version: number; updated_at: number; verify_jwt: boolean | null }
+export type SupabaseOverview = { project: string; functions: EdgeFunction[]; secrets: string[] }
+export type SupabaseSource = { files: { path: string; text: string | null }[]; problem: string | null }
+export type SupabasePublish = { folder: string; slug: string; verify_jwt: boolean; seen: number | null }
+type SupabaseDone = { status: 'done'; warning: string | null } | Question
+export const supabaseProject = () => invoke<string | null>('supabase_project')
+export const setSupabase = (project: [reference: string, token: string] | null) => invoke<void>('set_supabase', { project })
+export const supabaseOverview = () => invoke<SupabaseOverview>('supabase_overview')
+export const supabaseSource = (slug: string) => invoke<SupabaseSource>('supabase_source', { slug })
+export const supabaseLocal = (folder: string) => invoke<string[]>('supabase_local', { folder })
+export const supabasePublish = (publish: SupabasePublish, confirmation: Confirmation | null) => invoke<SupabaseDone>('supabase_publish', { publish, confirmation })
+export const supabaseDelete = (slug: string, seen: number, confirmation: Confirmation | null) => invoke<SupabaseDone>('supabase_delete', { slug, seen, confirmation })
 export type Principal = { name: string; host: string | null; role: boolean; admin: boolean; member_of: string[]; mine: boolean; system: boolean }
 export type Access = { object: string; privilege: string; origin: string; denied: boolean }
 export type Scope = { on: 'database' } | { on: 'schema'; schema: string } | { on: 'table'; table: { schema: string; name: string } }

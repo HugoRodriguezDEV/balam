@@ -32,6 +32,9 @@ pub struct Profile {
     /// Acepta un motor NoSQL en producción sin SSH ni TLS.
     #[serde(default)]
     pub allow_plain: bool,
+    /// Referencia del proyecto de Supabase. Sin ella, Balam nunca lo contacta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supabase: Option<String>,
     /// Lo que el equipo definió, si el perfil viene de un archivo compartido.
     #[serde(default)]
     pub team: Option<SharedProfile>,
@@ -166,8 +169,17 @@ fn ssh_key(p: &Profile) -> Option<String> {
     ))
 }
 
+/// Un token por perfil y proyecto: cambiar de proyecto lo olvida.
+fn supabase_key(p: &Profile) -> Option<String> {
+    let reference = p.supabase.as_ref()?;
+    Some(format!("{}:supabase:{reference}", p.id))
+}
+
 fn secret_keys(p: &Profile) -> Vec<String> {
-    std::iter::once(secret_key(p)).chain(ssh_key(p)).collect()
+    std::iter::once(secret_key(p))
+        .chain(ssh_key(p))
+        .chain(supabase_key(p))
+        .collect()
 }
 
 pub struct Store {
@@ -261,6 +273,35 @@ impl Store {
     /// Contraseña SSH o frase de la llave. `None` si no hay o no se usa.
     pub fn ssh_secret(&self, profile: &Profile) -> Result<Option<String>> {
         ssh_key(profile).map_or(Ok(None), |k| self.secrets.get(&k))
+    }
+
+    pub fn supabase_token(&self, profile: &Profile) -> Result<Option<String>> {
+        supabase_key(profile).map_or(Ok(None), |k| self.secrets.get(&k))
+    }
+
+    /// Conecta el perfil con un proyecto, o lo olvida. Sin llavero no se guarda nada: el token da
+    /// acceso a toda la cuenta.
+    pub fn set_supabase(&mut self, id: &str, project: Option<(&str, &str)>) -> Result<Profile> {
+        let mut profile = self
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::Other("El perfil ya no existe.".into()))?;
+        if !matches!(profile.target, Place::Sql(crate::Target::Postgres(_))) {
+            return Err(Error::Other("Supabase usa PostgreSQL.".into()));
+        }
+        let old = supabase_key(&profile);
+        profile.supabase = project.map(|(reference, _)| reference.to_owned());
+        if let Some((reference, token)) = project {
+            crate::supabase::check_reference(reference)?;
+            if let Some(key) = supabase_key(&profile) {
+                self.secrets.set(&key, token)?;
+            }
+        } else if let Some(key) = old {
+            // Si el llavero falla, el perfil sigue conectado y se puede reintentar.
+            self.secrets.delete(&key)?;
+        }
+        self.save(profile.clone(), None)?;
+        Ok(profile)
     }
 
     /// Guarda el secreto SSH de un perfil ya guardado.

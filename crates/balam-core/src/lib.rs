@@ -29,6 +29,7 @@ pub mod schema;
 pub mod session;
 pub mod sharing;
 pub mod ssh;
+pub mod supabase;
 mod tls;
 pub mod users;
 

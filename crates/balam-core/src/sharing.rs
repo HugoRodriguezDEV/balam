@@ -131,13 +131,17 @@ fn weakens(local: &Profile, shared: &SharedProfile) -> bool {
 pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
     let history = store.get(&shared.id).is_none_or(|p| p.history);
     // Es una decisión personal: un archivo del equipo no la toma ni la conserva en otro servidor.
-    let allow_plain = store.get(&shared.id).is_some_and(|p| {
-        p.allow_plain
-            && p.target
-                .server()
-                .is_some_and(|s| s.host == shared.host && s.port == shared.port)
+    let same_server = store.get(&shared.id).is_some_and(|p| {
+        p.target
+            .server()
+            .is_some_and(|s| s.host == shared.host && s.port == shared.port)
             && p.target.cluster() == shared.cluster.as_ref()
     });
+    let allow_plain = same_server && store.get(&shared.id).is_some_and(|p| p.allow_plain);
+    let supabase = store
+        .get(&shared.id)
+        .filter(|_| same_server && shared.engine == Kind::Postgres)
+        .and_then(|p| p.supabase.clone());
     let old = store
         .get(&shared.id)
         .and_then(|p| p.target.server().cloned());
@@ -180,6 +184,7 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
                 critical: shared.critical,
                 history,
                 allow_plain,
+                supabase,
                 team: Some(shared),
             },
             None,

@@ -32,12 +32,13 @@ use balam_core::{
     schema::{ForeignKey, TableSchema},
     sharing::{self, Change, SharedProfile},
     ssh::{Prompt, Prompter},
+    supabase::{self, Supabase},
     users::{Effective, Principal, Principals, UserChange, UserDone},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, oneshot};
 
 type Reply<T> = Result<T, String>;
 type Profiles = Arc<StdMutex<Store>>;
@@ -148,6 +149,8 @@ struct Current {
     /// En vez de `session`, cuando el perfil es de Redis.
     redis: Mutex<Option<RedisSession>>,
     mongo: Mutex<Option<MongoSession>>,
+    /// Solo existe si el perfil tiene un proyecto y se abrió su sección.
+    supabase: Mutex<Option<Supabase>>,
     canceller: StdMutex<Option<Arc<Canceller>>>,
     cancelled: AtomicBool,
     catalog: Mutex<Option<Catalog>>,
@@ -486,6 +489,114 @@ fn parse_mongo_uri(uri: String) -> Reply<mongo_db::Parsed> {
     mongo_db::parse_uri(&uri).map_err(text)
 }
 
+/// El perfil abierto, tal como está guardado.
+async fn open_profile(store: &State<'_, Profiles>, current: &State<'_, Current>) -> Reply<Profile> {
+    let id = current
+        .profile
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|p| p.id.clone());
+    let id = id.ok_or(NOT_CONNECTED)?;
+    with_store(store, move |s| Ok(s.get(&id).cloned()))
+        .await?
+        .ok_or_else(|| "El perfil ya no existe".into())
+}
+
+/// `None`: el perfil no está conectado con ningún proyecto. No contacta a nadie.
+#[tauri::command]
+async fn supabase_project(
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<Option<String>> {
+    Ok(open_profile(&store, &current).await?.supabase)
+}
+
+#[tauri::command]
+async fn set_supabase(
+    project: Option<(String, String)>,
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<()> {
+    let id = open_profile(&store, &current).await?.id;
+    current.supabase.lock().await.take();
+    with_store(&store, move |s| {
+        let project = project.as_ref().map(|(r, t)| (r.trim(), t.trim()));
+        s.set_supabase(&id, project)
+    })
+    .await
+    .map(drop)
+}
+
+async fn supabase<'a>(
+    store: &State<'_, Profiles>,
+    current: &'a State<'_, Current>,
+) -> Reply<MappedMutexGuard<'a, Supabase>> {
+    let profile = open_profile(store, current).await?;
+    let mut held = current.supabase.lock().await;
+    if held.is_none() {
+        let reference = profile.supabase.clone();
+        let token = with_store(store, move |s| s.supabase_token(&profile)).await?;
+        *held = Some(Supabase::new(reference.as_deref(), token).map_err(text)?);
+    }
+    MutexGuard::try_map(held, Option::as_mut).map_err(|_| NOT_CONNECTED.into())
+}
+
+#[tauri::command]
+async fn supabase_overview(
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<supabase::Overview> {
+    let api = supabase(&store, &current).await?;
+    api.overview().await.map_err(text)
+}
+
+#[tauri::command]
+async fn supabase_source(
+    slug: String,
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<supabase::Source> {
+    let api = supabase(&store, &current).await?;
+    api.source(&slug).await.map_err(text)
+}
+
+#[tauri::command]
+async fn supabase_local(folder: PathBuf) -> Reply<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || supabase::local_functions(&folder).map_err(text))
+        .await
+        .map_err(text)?
+}
+
+#[tauri::command]
+async fn supabase_publish(
+    publish: supabase::Publish,
+    confirmation: Option<Confirmation>,
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<supabase::Done> {
+    let guard = current.guard.lock().unwrap().ok_or(NOT_CONNECTED)?;
+    let mut api = supabase(&store, &current).await?;
+    api.publish(guard, &publish, confirmation.as_ref())
+        .await
+        .map_err(text)
+}
+
+#[tauri::command]
+async fn supabase_delete(
+    slug: String,
+    seen: i64,
+    confirmation: Option<Confirmation>,
+    store: State<'_, Profiles>,
+    current: State<'_, Current>,
+) -> Reply<supabase::Done> {
+    let guard = current.guard.lock().unwrap().ok_or(NOT_CONNECTED)?;
+    let mut api = supabase(&store, &current).await?;
+    api.delete(guard, &slug, seen, confirmation.as_ref())
+        .await
+        .map_err(text)
+}
+
 #[tauri::command]
 async fn auto_backups() -> Reply<Vec<auto::Status>> {
     auto::statuses(&config_dir()?, auto::now()).map_err(text)
@@ -678,6 +789,7 @@ async fn disconnect(window: WebviewWindow, current: State<'_, Current>) -> Reply
     current.profile.lock().unwrap().take();
     current.redis.lock().await.take();
     current.mongo.lock().await.take();
+    current.supabase.lock().await.take();
     if let Some(catalog) = current.catalog.lock().await.take() {
         let _ = catalog.close().await;
     }
@@ -1574,6 +1686,13 @@ fn main() {
             jobs,
             job_runs,
             change_job,
+            supabase_project,
+            set_supabase,
+            supabase_overview,
+            supabase_source,
+            supabase_local,
+            supabase_publish,
+            supabase_delete,
             mongo_info,
             mongo_collections,
             mongo_indexes,
