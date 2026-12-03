@@ -28,6 +28,8 @@
 - **Respalda y restaura** con `pg_dump`, `mysqldump` o `mariadb-dump` (deben estar instalados), con una copia verificada en SQLite, o en el disco del servidor con SQL Server. Restaurar exige una base vacía o nueva.
 - **Copia datos entre entornos** del mismo motor. De producción hacia afuera, enmascara u omite por omisión las columnas que parecen personales, y lista todas antes de copiar.
 - **Compara y migra** estructura o datos entre dos bases del mismo motor. Eliges cada diferencia, ves el script y lo guardas o lo aplicas; lo destructivo viene sin marcar y un posible renombrado se pregunta. No compara permisos. Los datos se comparan por llave, con resúmenes que calcula cada servidor (en SQLite, Balam).
+- **Tareas en el servidor** con `pg_cron`, eventos de MySQL y SQL Server Agent: próximas ejecuciones, historial, pausar y eliminar. Corren con Balam cerrado.
+- **Llama Edge Functions de Supabase con horario** usando `pg_cron` y `pg_net`; la llave va a Vault y no aparece en la vista previa.
 - **Actividad del servidor**: conexiones, quién bloquea a quién y memoria, con lo que cada motor informa. Detener otra sesión siempre se confirma y comprueba que siga siendo la misma. SQL Server solo permite cerrar la conexión.
 
 ## Tus datos

@@ -89,17 +89,17 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 ### 6.4 Tareas y permisos
 
 **4.4a Tareas en el servidor**
-- [ ] Listar, crear, pausar y eliminar con `pg_cron`, MySQL Events y SQL Server Agent.
-- [ ] Muestra las últimas ejecuciones cuando el motor las guarda.
-- [ ] Si falta la extensión o el servicio, explica qué activar; no lo instala por su cuenta.
-- [ ] Muestra la zona horaria y las próximas cinco ejecuciones.
+- [x] Listar, crear, pausar y eliminar con `pg_cron`, MySQL Events y SQL Server Agent.
+- [x] Muestra las últimas ejecuciones cuando el motor las guarda.
+- [x] Si falta la extensión o el servicio, explica qué activar; no lo instala por su cuenta.
+- [x] Muestra la zona horaria y las próximas cinco ejecuciones.
 
 **4.4c Llamar Edge Functions con horario (PostgreSQL)**
-- [ ] Un asistente crea la tarea de `pg_cron` que llama por HTTP a la función con `pg_net`, y muestra antes el SQL exacto.
-- [ ] La llave de la función se guarda en Supabase Vault y la tarea solo la menciona por nombre. Sin Vault, se explica que quedaría legible para quien pueda ver las tareas y se exige una confirmación aparte.
-- [ ] La llave no aparece en la vista previa, el historial ni los logs de Balam.
-- [ ] Muestra la respuesta de las últimas llamadas mientras `pg_net` la conserve.
-- [ ] Si falta `pg_cron` o `pg_net`, explica qué activar; no lo instala por su cuenta.
+- [x] Un asistente crea la tarea de `pg_cron` que llama por HTTP a la función con `pg_net`, y muestra antes el SQL exacto.
+- [x] La llave de la función se guarda en Supabase Vault y la tarea solo la menciona por nombre. Sin Vault, se explica que quedaría legible para quien pueda ver las tareas y se exige una confirmación aparte.
+- [x] La llave no aparece en la vista previa, el historial ni los logs de Balam.
+- [x] Muestra la respuesta de las últimas llamadas mientras `pg_net` la conserve.
+- [x] Si falta `pg_cron` o `pg_net`, explica qué activar; no lo instala por su cuenta.
 
 **4.4b Respaldos automáticos**
 - [ ] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.

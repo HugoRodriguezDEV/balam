@@ -361,6 +361,7 @@ name = "balam-core"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "chrono",
  "futures-util",
  "keyring",
  "roxmltree",

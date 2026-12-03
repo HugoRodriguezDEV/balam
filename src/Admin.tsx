@@ -4,6 +4,7 @@ import { Compare } from './Compare'
 import { Copy } from './Copy'
 import { Icon } from './design/Icon'
 import type { IconName } from './design/icons'
+import { Jobs } from './Jobs'
 import { Monitor } from './Monitor'
 import { Transfer } from './Transfer'
 
@@ -29,6 +30,7 @@ const SECTIONS: { id: string; label: string; icon: IconName; body: (p: SectionPr
   { id: 'transfer', label: 'Respaldos y archivos', icon: 'backup', body: (p) => <Transfer {...p} /> },
   { id: 'copy', label: 'Copiar entre entornos', icon: 'copy', body: (p) => <Copy {...p} /> },
   { id: 'compare', label: 'Comparar y migrar', icon: 'compare', body: (p) => <Compare {...p} /> },
+  { id: 'jobs', label: 'Tareas', icon: 'schedule', body: (p) => <Jobs {...p} /> },
   { id: 'monitor', label: 'Actividad', icon: 'monitor', body: (p) => <Monitor {...p} /> },
 ]
 

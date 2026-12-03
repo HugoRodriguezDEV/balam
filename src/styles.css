@@ -355,6 +355,11 @@ button[aria-pressed='true'] { border-color: var(--accent); }
 .admin pre.scroll { margin: 0; padding: 8px; font: var(--text-xs) / 1.6 var(--mono); }
 .differences small, .differences .check small { color: var(--muted); }
 .differences pre { max-height: 220px; margin: 6px 0 0; overflow: auto; font: var(--text-xs) / 1.5 var(--mono); white-space: pre-wrap; }
+.differences.all { max-height: none; }
+.job { display: grid; gap: 6px; }
+.job pre { max-height: 90px; margin: 0; }
+.days { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 0; border: 0; }
+.admin-stack textarea { width: 100%; font: var(--text-sm) / 1.5 var(--mono); }
 .versions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .admin-table tr.odd td { color: var(--warning); }
 .admin-table button { height: 26px; font-size: var(--text-xs); }

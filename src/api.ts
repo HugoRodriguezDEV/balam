@@ -271,6 +271,36 @@ export const planMigration = (work: MigrationWork) => invoke<SchemaPlan>('plan_m
 export const saveMigration = (work: MigrationWork) => invoke<boolean>('save_migration', { work })
 export const migrate = (work: MigrationWork, confirmation: Confirmation | null) =>
   invoke<SchemaApplied>('migrate', { work, confirmation })
+export type Job = {
+  id: string
+  name: string
+  schedule: string
+  command: string
+  database: string
+  owner: string
+  active: boolean
+  last: string | null
+  next: string[]
+}
+export type Jobs = { zone: string; jobs: Job[]; notes: string[]; missing: string | null }
+export type JobRun = { start: string; end: string | null; ok: boolean; status: string; message: string }
+export type When =
+  | { every: 'minutes'; n: number }
+  | { every: 'hours'; n: number; minute: number }
+  | { every: 'day'; hour: number; minute: number }
+  | { every: 'week'; days: number[]; hour: number; minute: number }
+  | { every: 'month'; day: number; hour: number; minute: number }
+  | { every: 'cron'; expression: string }
+export type JobChange = { type: 'create'; name: string; when: When; command: string } | { type: 'pause' | 'resume' | 'delete'; job: Job }
+export type EdgeStatus = { missing: string | null; vault: boolean; secrets: string[] }
+export type EdgeResponse = { id: string; created: string; status: string | null; error: string | null; content: string }
+export type EdgeCall = { name: string; when: When; url: string; body: string; secret: string; key: string; accepted: string }
+export const getJobs = () => invoke<Jobs>('jobs')
+export const jobRuns = (job: Job) => invoke<JobRun[]>('job_runs', { job })
+export const changeJob = (change: JobChange, confirmation: Confirmation | null) => invoke<{ status: 'done' } | Question>('change_job', { change, confirmation })
+export const edgeStatus = () => invoke<EdgeStatus>('edge_status')
+export const edgeResponses = () => invoke<EdgeResponse[]>('edge_responses')
+export const scheduleCall = (call: EdgeCall, confirmation: Confirmation | null) => invoke<{ status: 'done' } | Question>('schedule_call', { call, confirmation })
 export type Activity = {
   id: number
   mark: string
