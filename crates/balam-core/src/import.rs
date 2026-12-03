@@ -406,7 +406,11 @@ pub(crate) async fn attempt(conn: &mut Conn, s: &Stmt, e: Engine) -> Result<Opti
                     )));
                 }
             }
-            conn.run(p.back).await?;
+            // SQLite y MySQL a veces revierten toda la transacción, y con ella el punto de
+            // retorno. Seguir guardaría solo una parte: importa el error original.
+            if conn.run(p.back).await.is_err() {
+                return Err(error);
+            }
             Ok(Some(error.to_string()))
         }
         Err(e) => Err(e),
@@ -586,7 +590,9 @@ impl Session {
             .await
             .map_err(|_| other("La lectura del archivo falló."))?;
         drop(running);
-        let result = work.and(read);
+        let result = work
+            .and(read)
+            .map_err(|e| canceller.explain(e, "Importación cancelada. No se guardó nada."));
         if result.is_err() || (report.rejected > 0 && !q.skip_rejected) {
             report.rolled_back = true;
             report.inserted = 0;

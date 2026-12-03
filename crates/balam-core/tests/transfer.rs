@@ -390,3 +390,39 @@ async fn cancelling_saves_nothing() {
         run(&mut s, "DROP TABLE tr_larga").await;
     }
 }
+
+/// Interrumpir SQLite a media inserción revierte toda la transacción, con sus puntos de retorno.
+#[tokio::test]
+async fn cancelling_sqlite_at_any_moment_saves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("larga.csv");
+    let ids: Vec<_> = (0..100_000).map(|i| i.to_string()).collect();
+    std::fs::write(&file, format!("id\n{}\n", ids.join("\n"))).unwrap();
+    let mut s = sessions(dir.path()).await.remove(0);
+    let e = s.target().engine();
+    assert_eq!(e, Engine::Sqlite);
+    run(&mut s, "CREATE TABLE tr_corte (id INT PRIMARY KEY)").await;
+    let mut q = request(&file, COMMA, table(e, "tr_corte"), &["id"]);
+    q.skip_rejected = true;
+    let mut cancelled = 0;
+    for i in 0..60 {
+        let canceller = s.canceller();
+        let cancel = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_micros(3000 + i * 337)).await;
+            while !canceller.cancel().await.unwrap() {
+                tokio::task::yield_now().await;
+            }
+        });
+        let result = import(&mut s, &q).await;
+        cancel.abort();
+        // Una cancelación tardía puede llegar cuando ya se guardó.
+        if let Err(error) = result {
+            cancelled += 1;
+            assert!(error.to_string().contains("ancelada"), "{error}");
+            let count = run(&mut s, "SELECT COUNT(*) FROM tr_corte").await;
+            assert_eq!(count[0][0].as_deref(), Some("0"));
+        }
+        run(&mut s, "DELETE FROM tr_corte").await;
+    }
+    assert!(cancelled > 10, "{cancelled}");
+}
