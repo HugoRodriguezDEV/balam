@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, Kind, NoSql, Place, Result, Server, Target, Tls, TlsMode, default_timeout,
+    Cluster, Error, Kind, Mongo, NoSql, Place, Result, Server, Target, Tls, TlsMode,
+    default_timeout,
     profiles::{Environment, Profile, Store},
 };
 
@@ -23,6 +24,8 @@ pub struct SharedProfile {
     pub timeout_secs: u64,
     pub read_only: bool,
     pub critical: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<Cluster>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,6 +73,7 @@ fn to_shared(p: &Profile) -> Option<SharedProfile> {
         timeout_secs: s.timeout_secs,
         read_only: p.read_only,
         critical: p.critical,
+        cluster: p.target.cluster().cloned(),
     })
 }
 
@@ -99,6 +103,8 @@ pub fn changes(store: &Store, text: &str) -> Result<Vec<Change>> {
                     || l.target
                         .server()
                         .is_none_or(|s| s.host != shared.host || s.port != shared.port)
+                    // Los nodos también reciben la contraseña.
+                    || l.target.cluster() != shared.cluster.as_ref()
             });
             Some(Change {
                 weakens: local.is_some_and(|l| weakens(l, &shared)),
@@ -130,6 +136,7 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
             && p.target
                 .server()
                 .is_some_and(|s| s.host == shared.host && s.port == shared.port)
+            && p.target.cluster() == shared.cluster.as_ref()
     });
     let old = store
         .get(&shared.id)
@@ -152,6 +159,10 @@ pub fn apply(store: &mut Store, shared: SharedProfile) -> Result<()> {
         Kind::Mysql => Target::Mysql(server).into(),
         Kind::Mssql => Target::Mssql(server).into(),
         Kind::Redis => Place::NoSql(NoSql::Redis(server)),
+        Kind::Mongo => Place::NoSql(NoSql::Mongo(Mongo {
+            server,
+            cluster: shared.cluster.clone().unwrap_or_default(),
+        })),
         Kind::Sqlite => {
             return Err(Error::Other(
                 "Un perfil de equipo no puede abrir archivos locales.".into(),

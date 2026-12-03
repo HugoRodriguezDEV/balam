@@ -4,7 +4,8 @@
 use std::time::{Duration, Instant};
 
 use balam_core::{
-    Confirmation, Error, Execution, Guard, QueryResult, Server, Session, Target, Tls, TxState,
+    Confirmation, Error, Execution, Guard, Kind, QueryResult, Server, Session, Target, Tls,
+    TxState,
     catalog::RoutineKind,
     export::Format,
     grid::{Applied, Cell, Edit, Filter, Op, PageRequest, Sort, TableRef},
@@ -595,7 +596,7 @@ async fn export() {
 
 #[tokio::test]
 async fn library() {
-    use balam_core::{Engine, profiles::Environment};
+    use balam_core::profiles::Environment;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config/library.db");
     let mut l = Library::open(&path).await.unwrap();
@@ -609,7 +610,7 @@ async fn library() {
     }
     let entry = |sql: &'static str, environment| NewEntry {
         sql,
-        engine: Some(Engine::Postgres),
+        kind: Kind::Postgres,
         profile_id: "p1",
         profile: "Selva",
         environment,

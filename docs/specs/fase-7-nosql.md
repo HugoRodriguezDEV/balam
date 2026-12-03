@@ -23,12 +23,20 @@ Los proyectos que combinan una base relacional con MongoDB o Redis obligan a usa
 ## Requisitos P0
 
 ### 1.6c MongoDB
-- [ ] Conecta con URI normal y `mongodb+srv`, con TLS y SSH.
-- [ ] Explora bases, colecciones e índices.
-- [ ] Consulta con `find` y `aggregate`, con resultados en árbol JSON y en tabla, por páginas.
-- [ ] Inserta, edita y elimina documentos conservando los tipos BSON (`ObjectId`, fechas, `Decimal128`).
-- [ ] Solo lectura bloquea también `$out` y `$merge` dentro de `aggregate`.
-- [ ] `deleteMany` o `updateMany` con filtro vacío se trata como destructivo.
+- [x] Conecta con URI normal y `mongodb+srv`, con TLS y SSH.
+- [x] Explora bases, colecciones e índices.
+- [x] Consulta con `find` y `aggregate`, con resultados en árbol JSON y en tabla, por páginas.
+- [x] Inserta, edita y elimina documentos conservando los tipos BSON (`ObjectId`, fechas, `Decimal128`).
+- [x] Solo lectura bloquea también `$out` y `$merge` dentro de `aggregate`.
+- [x] `deleteMany` o `updateMany` con filtro vacío se trata como destructivo.
+
+Decisiones:
+- El driver habla con un relevo en 127.0.0.1 que abre la red o el túnel y el TLS. Así el certificado se comprueba contra el nombre real en todos los modos. Por eso no se admite certificado de cliente: otro proceso local podría usarlo a través del relevo.
+- Sin SSH, Balam busca el primario del conjunto al conectar. Si cambia después, hay que volver a conectar.
+- Con `mongodb+srv` y SSH a la vez se pide escribir un nodo.
+- Solo usuario y contraseña (SCRAM); no LDAP, Kerberos, X.509 ni AWS.
+- La consola lee la sintaxis común de `mongosh`, pero no ejecuta JavaScript. `$where`, `$function` y `$accumulator` cuentan como escritura, porque no se sabe qué hacen; `$out`, como destructivo.
+- Editar y eliminar comparan el documento completo en el servidor: si cambió, no se toca. Eliminar siempre se confirma. Los documentos de más de 1 MB no se muestran ni se editan.
 
 ### 1.6d Redis
 - [x] Conecta con usuario ACL, TLS y SSH; elige base numérica.
@@ -41,12 +49,12 @@ Los proyectos que combinan una base relacional con MongoDB o Redis obligan a usa
 Decisiones: «TLS preferido» cifra siempre, porque Redis no negocia y bajar a texto plano expondría la contraseña. La consola rechaza `KEYS`, `SELECT`, `MULTI`, `SUBSCRIBE` y los que bloquean la conexión. Los valores de más de 1 MB se ven cortados y no se editan. Redis 6 o posterior.
 
 ### Para ambos
-- [ ] Funcionan con SSH, con TLS y con ambos, incluido el código de un solo uso por SSH.
-- [ ] Por SSH, MongoDB se conecta directamente al nodo indicado; un conjunto de réplicas completo avisa de que necesita un túnel por nodo.
-- [ ] En producción se rechaza una conexión sin SSH ni TLS, salvo excepción explícita.
-- [ ] Cumplen 1.1, 1.2, 1.3, 1.4, 1.5b y 1.5c de la fase 2, con su propio clasificador de comandos.
-- [ ] No hay modo de solo lectura por sesión equivalente al de PostgreSQL: se avisa y se recomienda un usuario con permisos de lectura.
-- [ ] El historial y los favoritos funcionan igual.
+- [x] Funcionan con SSH, con TLS y con ambos, incluido el código de un solo uso por SSH.
+- [x] Por SSH, MongoDB se conecta directamente al nodo indicado; un conjunto de réplicas completo avisa de que necesita un túnel por nodo.
+- [x] En producción se rechaza una conexión sin SSH ni TLS, salvo excepción explícita.
+- [x] Cumplen 1.1, 1.2, 1.3 (solo la primera capa), 1.4, 1.5b y 1.5c de la fase 2, con su propio clasificador de comandos. Excepciones: MongoDB no admite certificado de cliente, y ninguno de los dos tiene botón para cancelar: cada respuesta tiene un límite cercano a 60 segundos. La caída de una VPN no se probó aparte con estos motores.
+- [x] No hay modo de solo lectura por sesión equivalente al de PostgreSQL: se avisa y se recomienda un usuario con permisos de lectura.
+- [x] El historial y los favoritos funcionan igual.
 
 ## Requisitos P1
 - Explain de MongoDB.

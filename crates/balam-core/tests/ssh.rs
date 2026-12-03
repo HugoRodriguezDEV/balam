@@ -7,7 +7,8 @@ use std::{
 };
 
 use balam_core::{
-    Error, Guard, Link, Result, Server, Session, Target, Tls, TlsMode,
+    Cluster, Error, Guard, Link, Mongo, Result, Server, Session, Target, Tls, TlsMode,
+    mongo_db::MongoSession,
     redis_db::RedisSession,
     ssh::{Auth, Prompt, Prompter, Ssh, Tunnel},
 };
@@ -145,7 +146,12 @@ async fn one_time_codes() {
         ["55555555", "66666666"],
     ] {
         let (p, log) = person(&pair[..1]);
-        if open(&codigo, None, &p, &known, db).await.is_ok() {
+        if let Ok(tunnel) = open(&codigo, None, &p, &known, ("otro.example.com", 57019)).await {
+            if let Some(target) = mongo(57019, TlsMode::VerifyFull) {
+                MongoSession::through(&target, "balam", Some(tunnel), Guard::default())
+                    .await
+                    .unwrap();
+            }
             assert!(log.lock().unwrap().iter().any(|p| matches!(
                 p,
                 Prompt::Questions { questions, .. } if !questions[0].echo
@@ -156,7 +162,13 @@ async fn one_time_codes() {
     }
     let [old, fresh] = used.expect("no quedan códigos: reinicia scripts/ssh-server.sh");
     let (p, log) = person(&[old, fresh]);
-    open(&codigo, None, &p, &known, db).await.unwrap();
+    let to = ("otro.example.com", 56381);
+    let tunnel = open(&codigo, None, &p, &known, to).await.unwrap();
+    if let Some(server) = redis(56381, TlsMode::VerifyFull) {
+        RedisSession::through(&server, "balam", Some(tunnel), Guard::default())
+            .await
+            .unwrap();
+    }
     println!("{:?}", log.lock().unwrap());
     let (p, _) = person(&[]);
     assert!(fails(open(&codigo, None, &p, &known, db).await).contains("canceló"));
@@ -455,12 +467,39 @@ async fn vpn() {
     assert!(start.elapsed() < Duration::from_secs(65));
 }
 
-/// El nombre solo lo conoce el bastión, y el certificado se comprueba contra él.
+fn hidden(port: u16, mode: TlsMode, tls: &str, database: &str) -> Server {
+    Server {
+        // El nombre solo lo conoce el bastión, y el certificado se comprueba contra él.
+        host: "otro.example.com".into(),
+        port,
+        user: "ana".into(),
+        database: database.into(),
+        tls: Tls {
+            mode,
+            ca: Some(format!("{tls}/ca.crt")),
+            ..Tls::default()
+        },
+        timeout_secs: 10,
+        ssh: None,
+    }
+}
+
+fn redis(port: u16, mode: TlsMode) -> Option<Server> {
+    let tls = std::env::var("BALAM_TEST_REDIS").ok()?;
+    Some(hidden(port, mode, &tls, "7"))
+}
+
+fn mongo(port: u16, mode: TlsMode) -> Option<Mongo> {
+    let tls = std::env::var("BALAM_TEST_MONGO").ok()?;
+    Some(Mongo {
+        server: hidden(port, mode, &tls, ""),
+        cluster: Cluster::default(),
+    })
+}
+
 #[tokio::test]
 async fn redis_through_tunnel() {
-    let (Some(dir), Ok(tls)) = (dir(), std::env::var("BALAM_TEST_REDIS")) else {
-        return;
-    };
+    let Some(dir) = dir() else { return };
     let temp = tempfile::tempdir().unwrap();
     let known = temp.path().join("known_hosts");
     let llave = ssh("llave", key(&dir, "plain"));
@@ -470,18 +509,8 @@ async fn redis_through_tunnel() {
         (56381, TlsMode::VerifyFull, true),
         (56380, TlsMode::VerifyFull, false),
     ] {
-        let server = Server {
-            host: "otro.example.com".into(),
-            port,
-            user: "ana".into(),
-            database: "7".into(),
-            tls: Tls {
-                mode,
-                ca: Some(format!("{tls}/ca.crt")),
-                ..Tls::default()
-            },
-            timeout_secs: 10,
-            ssh: Some(llave.clone()),
+        let Some(server) = redis(port, mode) else {
+            return;
         };
         let to = (server.host.as_str(), port);
         let tunnel = open(&llave, None, &p, &known, to).await.unwrap();
@@ -494,4 +523,53 @@ async fn redis_through_tunnel() {
             assert!(fails(result).contains("otro servidor"));
         }
     }
+}
+
+#[tokio::test]
+async fn mongo_through_tunnel() {
+    let Some(dir) = dir() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let known = temp.path().join("known_hosts");
+    let llave = ssh("llave", key(&dir, "plain"));
+    let (p, _) = person(&[]);
+    for (port, mode, ok) in [
+        (57017, TlsMode::Disabled, true),
+        (57019, TlsMode::VerifyFull, true),
+        (57018, TlsMode::VerifyFull, false),
+    ] {
+        let Some(target) = mongo(port, mode) else {
+            return;
+        };
+        let to = (target.server.host.as_str(), port);
+        let tunnel = open(&llave, None, &p, &known, to).await.unwrap();
+        let result = MongoSession::through(&target, "balam", Some(tunnel), Guard::default()).await;
+        if ok {
+            let mut s = result.unwrap();
+            assert_eq!(s.encrypted(), mode != TlsMode::Disabled);
+            assert!(s.databases().await.unwrap().contains(&"admin".into()));
+        } else {
+            assert!(fails(result).contains("otro servidor"));
+        }
+    }
+    // En un conjunto de réplicas se queda en el nodo indicado, y lo avisa.
+    for (port, says) in [(57021, "un túnel por cada uno"), (57022, "secundario")] {
+        let mut target = mongo(port, TlsMode::Disabled).unwrap();
+        target.server.host = "127.0.0.1".into();
+        target.server.user = String::new();
+        let tunnel = open(&llave, None, &p, &known, ("127.0.0.1", port))
+            .await
+            .unwrap();
+        let s = MongoSession::through(&target, "", Some(tunnel), Guard::default())
+            .await
+            .unwrap();
+        assert_eq!(s.name(), format!("127.0.0.1:{port}"));
+        assert!(s.note().unwrap().contains(says), "{:?}", s.note());
+    }
+    let mut srv = mongo(57017, TlsMode::Disabled).unwrap();
+    srv.cluster.srv = true;
+    let tunnel = open(&llave, None, &p, &known, ("127.0.0.1", 57017))
+        .await
+        .unwrap();
+    let result = MongoSession::through(&srv, "", Some(tunnel), Guard::default()).await;
+    assert!(fails(result).contains("un solo nodo"));
 }

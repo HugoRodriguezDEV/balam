@@ -137,6 +137,11 @@ fn secret_key(p: &Profile) -> String {
                 s.host,
                 s.port
             );
+            // Los otros nodos también reciben la contraseña, y con SRV los decide el DNS.
+            let key = match p.target.cluster() {
+                Some(c) => format!("{key}:srv={}:{}", c.srv, c.others.join(",")),
+                None => key,
+            };
             // `10.0.0.5` detrás de otro bastión es otro servidor.
             match &s.ssh {
                 Some(ssh) => format!("{key}:via:{}:{}", ssh.host, ssh.port),

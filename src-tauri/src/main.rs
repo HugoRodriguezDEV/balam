@@ -11,7 +11,7 @@ use std::{
 };
 
 use balam_core::{
-    Canceller, Confirmation, Engine, Execution, Guard, Link, NoSql, Place, QueryResult, Server,
+    Canceller, Confirmation, Execution, Guard, Link, Mongo, NoSql, Place, QueryResult, Server,
     Session, Transaction, auto, backup,
     catalog::{Catalog, Column, Routine, RoutineKind, Table},
     compare::{self, Comparison},
@@ -25,6 +25,7 @@ use balam_core::{
     import::{self, Imported},
     jobs::{Job, JobChange, JobDone, Jobs, Run},
     library::{Entry, Favorite, Library, NewEntry, Outcome},
+    mongo_db::{self, MongoSession},
     monitor::{Activity, Memory, Snapshot, Stop},
     profiles::{Environment, Keychain, Profile, Store},
     redis_db::{self, RedisSession},
@@ -93,6 +94,22 @@ async fn open_redis(
         .map_err(text)
 }
 
+async fn open_mongo(
+    app: &AppHandle,
+    store: &State<'_, Profiles>,
+    profile: &Profile,
+    target: &Mongo,
+    password: &str,
+    ssh_secret: Option<String>,
+    guard: Guard,
+) -> Reply<MongoSession> {
+    profile.check_exposure().map_err(text)?;
+    let secret = ssh_secret_of(store, profile, ssh_secret).await;
+    MongoSession::open(target, password, secret.as_deref(), &prompter(app), guard)
+        .await
+        .map_err(text)
+}
+
 async fn ssh_secret_of(
     store: &State<'_, Profiles>,
     profile: &Profile,
@@ -130,6 +147,7 @@ struct Current {
     session: Mutex<Option<Session>>,
     /// En vez de `session`, cuando el perfil es de Redis.
     redis: Mutex<Option<RedisSession>>,
+    mongo: Mutex<Option<MongoSession>>,
     canceller: StdMutex<Option<Arc<Canceller>>>,
     cancelled: AtomicBool,
     catalog: Mutex<Option<Catalog>>,
@@ -367,8 +385,105 @@ async fn redis_run(
         Err(_) => Some(Outcome::Error),
     };
     let ms = started.elapsed().as_millis() as i64;
-    record(&current, &shelf, &line, None, ms, outcome).await;
+    record(&current, &shelf, &line, ms, outcome).await;
     result.map_err(text)
+}
+
+macro_rules! mongo {
+    ($current:expr, $s:ident => $work:expr) => {{
+        let mut guard = $current.mongo.lock().await;
+        let $s = guard.as_mut().ok_or(NOT_CONNECTED)?;
+        $work.map_err(text)
+    }};
+}
+
+#[derive(Serialize)]
+struct MongoInfo {
+    /// Lo que hay que escribir para permitir escrituras.
+    name: String,
+    note: Option<String>,
+    databases: Vec<String>,
+}
+
+#[tauri::command]
+async fn mongo_info(current: State<'_, Current>) -> Reply<MongoInfo> {
+    mongo!(current, s => {
+        let databases = s.databases().await;
+        databases.map(|databases| MongoInfo {
+            name: s.name(),
+            note: s.note().map(str::to_owned),
+            databases,
+        })
+    })
+}
+
+#[tauri::command]
+async fn mongo_collections(
+    db: String,
+    current: State<'_, Current>,
+) -> Reply<Vec<mongo_db::Collection>> {
+    mongo!(current, s => s.collections(&db).await)
+}
+
+#[tauri::command]
+async fn mongo_indexes(
+    db: String,
+    collection: String,
+    current: State<'_, Current>,
+) -> Reply<Vec<mongo_db::Doc>> {
+    mongo!(current, s => s.indexes(&db, &collection).await)
+}
+
+#[tauri::command]
+async fn mongo_more(id: u64, current: State<'_, Current>) -> Reply<mongo_db::Reply> {
+    mongo!(current, s => s.more(id).await)
+}
+
+#[tauri::command]
+async fn mongo_edit(
+    db: String,
+    collection: String,
+    edit: mongo_db::Edit,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+) -> Reply<Option<Execution>> {
+    mongo!(current, s => s.edit(&db, &collection, &edit, confirmation.as_ref()).await)
+}
+
+#[tauri::command]
+async fn mongo_allow_writes(typed: String, current: State<'_, Current>) -> Reply<()> {
+    mongo!(current, s => s.allow_writes(&typed))
+}
+
+#[tauri::command]
+async fn mongo_run(
+    db: String,
+    line: String,
+    confirmation: Option<Confirmation>,
+    current: State<'_, Current>,
+    shelf: State<'_, Shelf>,
+) -> Reply<mongo_db::Reply> {
+    let started = Instant::now();
+    let result = {
+        let mut guard = current.mongo.lock().await;
+        let session = guard.as_mut().ok_or(NOT_CONNECTED)?;
+        session.run(&db, &line, confirmation.as_ref()).await
+    };
+    let outcome = match &result {
+        Ok(mongo_db::Reply::Question(_)) => None,
+        Err(balam_core::Error::ReadOnly | balam_core::Error::WrongName) => None,
+        Ok(_) => Some(Outcome::Ok),
+        Err(_) => Some(Outcome::Error),
+    };
+    let ms = started.elapsed().as_millis() as i64;
+    record(&current, &shelf, &line, ms, outcome).await;
+    result.map_err(text)
+}
+
+/// No se conecta: solo lee el texto.
+#[tauri::command]
+fn parse_mongo_uri(uri: String) -> Reply<mongo_db::Parsed> {
+    mongo_db::parse_uri(&uri).map_err(text)
 }
 
 #[tauri::command]
@@ -503,6 +618,15 @@ async fn connect(
         *current.redis.lock().await = Some(session);
         return Ok(Connection::Connected { encrypted });
     }
+    if let Place::NoSql(NoSql::Mongo(target)) = &profile.target {
+        let session =
+            open_mongo(&app, &store, &profile, target, &password, ssh_secret, guard).await?;
+        let encrypted = Some(session.encrypted());
+        let _ = window.set_title(&title(&profile));
+        *current.profile.lock().unwrap() = Some(profile);
+        *current.mongo.lock().await = Some(session);
+        return Ok(Connection::Connected { encrypted });
+    }
     let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
     let encrypted = session.encrypted().await.map_err(text)?;
     let _ = window.set_title(&title(&profile));
@@ -535,6 +659,12 @@ async fn test_connection(
         let encrypted = Some(session.encrypted());
         return Ok(Connection::Connected { encrypted });
     }
+    if let Place::NoSql(NoSql::Mongo(target)) = &profile.target {
+        let session =
+            open_mongo(&app, &store, &profile, target, &password, ssh_secret, guard).await?;
+        let encrypted = Some(session.encrypted());
+        return Ok(Connection::Connected { encrypted });
+    }
     let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
     let encrypted = session.encrypted().await.map_err(text)?;
     let _ = session.close().await;
@@ -547,6 +677,7 @@ async fn disconnect(window: WebviewWindow, current: State<'_, Current>) -> Reply
     current.canceller.lock().unwrap().take();
     current.profile.lock().unwrap().take();
     current.redis.lock().await.take();
+    current.mongo.lock().await.take();
     if let Some(catalog) = current.catalog.lock().await.take() {
         let _ = catalog.close().await;
     }
@@ -597,7 +728,6 @@ async fn record(
     current: &State<'_, Current>,
     shelf: &State<'_, Shelf>,
     sql: &str,
-    engine: Option<Engine>,
     ms: i64,
     outcome: Option<Outcome>,
 ) {
@@ -609,7 +739,7 @@ async fn record(
         let _ = library
             .record(NewEntry {
                 sql,
-                engine,
+                kind: profile.target.kind(),
                 profile_id: &profile.id,
                 profile: &profile.name,
                 environment: profile.environment,
@@ -633,7 +763,6 @@ async fn execute(
     let started = Instant::now();
     let result = session.execute(&sql, confirmation.as_ref()).await;
     let ms = started.elapsed().as_millis() as i64;
-    let engine = session.target().engine();
     drop(guard);
 
     let cancelled = current.cancelled.load(Ordering::SeqCst);
@@ -644,7 +773,7 @@ async fn execute(
         Ok(_) => Some(Outcome::Ok),
         Err(_) => Some(Outcome::Error),
     };
-    record(&current, &shelf, &sql, Some(engine), ms, outcome).await;
+    record(&current, &shelf, &sql, ms, outcome).await;
     match result {
         Err(e @ (balam_core::Error::CancelledWithReset | balam_core::Error::Lost)) => Err(text(e)),
         Err(_) if cancelled => Err("Consulta cancelada.".into()),
@@ -1445,6 +1574,14 @@ fn main() {
             jobs,
             job_runs,
             change_job,
+            mongo_info,
+            mongo_collections,
+            mongo_indexes,
+            mongo_more,
+            mongo_edit,
+            mongo_allow_writes,
+            mongo_run,
+            parse_mongo_uri,
             redis_databases,
             redis_select,
             redis_name,

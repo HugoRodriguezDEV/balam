@@ -16,8 +16,10 @@ export type Target =
   | { engine: 'sqlite'; path: string }
 export type Engine = Target['engine']
 /** Motores sin SQL: tienen su propia vista, y los componentes SQL no los aceptan. */
-export type NoSqlTarget = { engine: 'redis' } & Server
-export type Place = Target | NoSqlTarget
+export type RedisTarget = { engine: 'redis' } & Server
+export type Cluster = { srv: boolean; others: string[]; auth_source: string }
+export type MongoTarget = { engine: 'mongo'; cluster: Cluster } & Server
+export type Place = Target | RedisTarget | MongoTarget
 export type Kind = Place['engine']
 export type SharedProfile = {
   id: string
@@ -31,6 +33,7 @@ export type SharedProfile = {
   timeout_secs: number
   read_only: boolean
   critical: boolean
+  cluster?: Cluster
 }
 export type AnyProfile = {
   id: string
@@ -44,7 +47,9 @@ export type AnyProfile = {
   team: SharedProfile | null
 }
 export type Profile = AnyProfile & { target: Target }
-export type RedisProfile = AnyProfile & { target: NoSqlTarget }
+export type RedisProfile = AnyProfile & { target: RedisTarget }
+export type MongoProfile = AnyProfile & { target: MongoTarget }
+export const isMongo = (p: AnyProfile): p is MongoProfile => p.target.engine === 'mongo'
 export const isRedis = (p: AnyProfile): p is RedisProfile => p.target.engine === 'redis'
 export type Change = { shared: SharedProfile; is_new: boolean; server_changed: boolean; weakens: boolean }
 export type Team = { path: string | null; changes: Change[]; error: string | null }
@@ -342,6 +347,23 @@ export const redisEdit = (key: Bytes, edit: RedisEdit, confirmation: Confirmatio
 export const redisAllowWrites = (typed: string) => invoke<void>('redis_allow_writes', { typed })
 export const redisRun = (line: string, confirmation: Confirmation | null) =>
   invoke<{ status: 'answer'; text: string } | Question>('redis_run', { line, confirmation })
+export type MongoNode =
+  | { k: 'object'; items: [string, MongoNode][] }
+  | { k: 'array'; items: MongoNode[] }
+  | { k: 'value'; kind: 'string' | 'number' | 'null' | 'other'; text: string }
+/** `text` es `null` si el documento es demasiado grande. */
+export type MongoDoc = { text: string | null; tree: MongoNode }
+export type MongoPage = { status: 'page'; docs: MongoDoc[]; next: number | null }
+export type MongoEdit = { type: 'insert'; text: string } | { type: 'replace'; old: string; text: string } | { type: 'delete'; old: string }
+export const mongoInfo = () => invoke<{ name: string; note: string | null; databases: string[] }>('mongo_info')
+export const mongoCollections = (db: string) => invoke<{ name: string; view: boolean }[]>('mongo_collections', { db })
+export const mongoIndexes = (db: string, collection: string) => invoke<MongoDoc[]>('mongo_indexes', { db, collection })
+export const mongoRun = (db: string, line: string, confirmation: Confirmation | null) => invoke<MongoPage | Question>('mongo_run', { db, line, confirmation })
+export const mongoMore = (id: number) => invoke<MongoPage>('mongo_more', { id })
+export const mongoEdit = (db: string, collection: string, edit: MongoEdit, confirmation: Confirmation | null) =>
+  invoke<null | Question>('mongo_edit', { db, collection, edit, confirmation })
+export const mongoAllowWrites = (typed: string) => invoke<void>('mongo_allow_writes', { typed })
+export const parseMongoUri = (uri: string) => invoke<{ target: Server & { cluster: Cluster }; password: string; ignored: string[] }>('parse_mongo_uri', { uri })
 export type Principal = { name: string; host: string | null; role: boolean; admin: boolean; member_of: string[]; mine: boolean; system: boolean }
 export type Access = { object: string; privilege: string; origin: string; denied: boolean }
 export type Scope = { on: 'database' } | { on: 'schema'; schema: string } | { on: 'table'; table: { schema: string; name: string } }
@@ -392,7 +414,7 @@ export const getTeam = () => invoke<Team>('team')
 export const setTeamFile = (path: string | null) => invoke<void>('set_team_file', { path })
 export const applyChange = (shared: SharedProfile) => invoke<void>('apply_change', { shared })
 
-export const ENGINES: Record<Kind, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', mssql: 'SQL Server', sqlite: 'SQLite', redis: 'Redis' }
+export const ENGINES: Record<Kind, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', mssql: 'SQL Server', sqlite: 'SQLite', mongo: 'MongoDB', redis: 'Redis' }
 export const TLS_MODES: Record<TlsMode, string> = {
   disabled: 'Desactivado',
   preferred: 'Preferido: cifra si el servidor puede',
@@ -404,7 +426,7 @@ const TLS_ORDER = Object.keys(TLS_MODES) as TlsMode[]
 export const weakerTls = (a: TlsMode, b: TlsMode) => TLS_ORDER.indexOf(a) < TLS_ORDER.indexOf(b)
 
 export const describeTarget = (t: Place) =>
-  t.engine === 'sqlite' ? t.path : `${t.database} en ${t.host}:${t.port}`
+  t.engine === 'sqlite' ? t.path : `${t.database ? `${t.database} en ` : ''}${t.host}${t.engine === 'mongo' && t.cluster.srv ? '' : `:${t.port}`}`
 /** Igual que `Target::database_name` en el núcleo, que es quien decide. */
 export const databaseName = (t: Target) => (t.engine === 'sqlite' ? t.path.split(/[\\/]/).pop()! : t.database)
 
