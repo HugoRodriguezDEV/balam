@@ -33,7 +33,8 @@ pub struct Entry {
 
 pub struct NewEntry<'a> {
     pub sql: &'a str,
-    pub engine: Engine,
+    /// `None`: Redis, cuyos comandos no son SQL.
+    pub engine: Option<Engine>,
     pub profile_id: &'a str,
     pub profile: &'a str,
     pub environment: Environment,
@@ -60,7 +61,10 @@ pub struct Library {
 const DEFAULT_DAYS: i64 = 90;
 
 /// Escrituras que mencionan una contraseña, como `CREATE USER … PASSWORD`.
-fn sets_secret(sql: &str, engine: Engine) -> bool {
+fn sets_secret(sql: &str, engine: Option<Engine>) -> bool {
+    let Some(engine) = engine else {
+        return crate::redis_policy::sets_secret(sql);
+    };
     let lower = sql.to_lowercase();
     ["password", "identified", "secret", "passwd"]
         .iter()

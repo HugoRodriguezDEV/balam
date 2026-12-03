@@ -31,12 +31,14 @@ Los proyectos que combinan una base relacional con MongoDB o Redis obligan a usa
 - [ ] `deleteMany` o `updateMany` con filtro vacío se trata como destructivo.
 
 ### 1.6d Redis
-- [ ] Conecta con usuario ACL, TLS y SSH; elige base numérica.
-- [ ] Explora llaves con `SCAN`; nunca usa `KEYS`.
-- [ ] Muestra y edita cadenas, hashes, listas, conjuntos, conjuntos ordenados y streams, con su TTL. En streams se agregan y eliminan entradas, porque no se modifican.
-- [ ] Editar conserva el TTL, salvo que se cambie a propósito.
-- [ ] La consola clasifica cada comando. Lo desconocido se bloquea en solo lectura.
-- [ ] `FLUSHALL`, `FLUSHDB`, `CONFIG SET` y `SHUTDOWN` siempre piden confirmación; `EVAL` se trata como escritura.
+- [x] Conecta con usuario ACL, TLS y SSH; elige base numérica.
+- [x] Explora llaves con `SCAN`; nunca usa `KEYS`.
+- [x] Muestra y edita cadenas, hashes, listas, conjuntos, conjuntos ordenados y streams, con su TTL. En streams se agregan y eliminan entradas, porque no se modifican.
+- [x] Editar conserva el TTL, salvo que se cambie a propósito.
+- [x] La consola clasifica cada comando. Lo desconocido se bloquea en solo lectura.
+- [x] `FLUSHALL`, `FLUSHDB`, `CONFIG SET` y `SHUTDOWN` siempre piden confirmación; `EVAL` se trata como escritura.
+
+Decisiones: «TLS preferido» cifra siempre, porque Redis no negocia y bajar a texto plano expondría la contraseña. La consola rechaza `KEYS`, `SELECT`, `MULTI`, `SUBSCRIBE` y los que bloquean la conexión. Los valores de más de 1 MB se ven cortados y no se editan. Redis 6 o posterior.
 
 ### Para ambos
 - [ ] Funcionan con SSH, con TLS y con ambos, incluido el código de un solo uso por SSH.

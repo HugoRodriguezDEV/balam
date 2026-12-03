@@ -376,6 +376,7 @@ dependencies = [
  "russh",
  "rust_xlsxwriter",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sqlparser",

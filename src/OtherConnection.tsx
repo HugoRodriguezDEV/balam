@@ -13,7 +13,7 @@ export function OtherConnection({ profile, other, setOther, busy, attempt, label
   const [password, setPassword] = useState('')
 
   useEffect(() => {
-    api.listProfiles().then((all) => setProfiles(all.filter((p) => p.target.engine === profile.target.engine))).catch(() => setProfiles([]))
+    api.listProfiles().then((all) => setProfiles(all.filter((p): p is api.Profile => p.target.engine === profile.target.engine))).catch(() => setProfiles([]))
   }, [profile.target.engine])
 
   const open = (typed: string | null) =>

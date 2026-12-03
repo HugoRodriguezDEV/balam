@@ -310,6 +310,16 @@ pub fn classify(words: &[Vec<u8>]) -> Result<Risk> {
     })
 }
 
+/// Puede llevar una contraseña: no debe quedar en el historial.
+pub fn sets_secret(line: &str) -> bool {
+    let Ok(words) = split(line) else {
+        return true;
+    };
+    let name = words.first().map(|w| w.to_ascii_uppercase());
+    let secret: [&[u8]; 5] = [b"ACL", b"AUTH", b"CONFIG", b"HELLO", b"MIGRATE"];
+    name.is_some_and(|n| secret.contains(&n.as_slice()))
+}
+
 /// Separa como `redis-cli`: comillas dobles con escapes, simples casi literales.
 pub fn split(line: &str) -> Result<Vec<Vec<u8>>> {
     let bad = || Error::Other("Las comillas no están bien cerradas.".into());
@@ -442,6 +452,12 @@ mod tests {
         ] {
             assert!(risk(line).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn secrets_stay_out_of_history() {
+        assert!(sets_secret("config set requirepass x") && sets_secret("ACL SETUSER a >b"));
+        assert!(!sets_secret("GET a"));
     }
 
     #[test]

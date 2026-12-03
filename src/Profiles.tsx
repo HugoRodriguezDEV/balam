@@ -11,7 +11,7 @@ import { SettingsButton } from './Settings'
 import { SshPrompt } from './SshPrompt'
 import { TeamDialog } from './TeamDialog'
 
-const blank = (): api.Profile => ({
+const blank = (): api.AnyProfile => ({
   id: '',
   name: '',
   environment: 'local',
@@ -28,15 +28,16 @@ const blank = (): api.Profile => ({
   read_only: false,
   critical: false,
   history: true,
+  allow_plain: false,
   team: null,
 })
 
-type Props = { onConnected: (profile: api.Profile, encrypted: boolean | null) => Promise<void> }
+type Props = { onConnected: (profile: api.AnyProfile, encrypted: boolean | null) => Promise<void> }
 type Notice = { kind: 'success' | 'warning' | 'error'; text: string }
 type Asking = { reason: string | null; go: (password: string) => void }
 
 export function Profiles({ onConnected }: Props) {
-  const [profiles, setProfiles] = useState<api.Profile[]>([])
+  const [profiles, setProfiles] = useState<api.AnyProfile[]>([])
   const [draft, setDraft] = useState(blank)
   const [password, setPassword] = useState('')
   const [sshSecret, setSshSecret] = useState('')
@@ -78,7 +79,7 @@ export function Profiles({ onConnected }: Props) {
     }
   }
 
-  function select(profile: api.Profile) {
+  function select(profile: api.AnyProfile) {
     setDraft(profile)
     setPassword('')
     setSshSecret('')
@@ -94,7 +95,7 @@ export function Profiles({ onConnected }: Props) {
     return saved
   }
 
-  async function open(profile: api.Profile, typed: string | null, secret: string | null) {
+  async function open(profile: api.AnyProfile, typed: string | null, secret: string | null) {
     const result = await api.connect(profile.id, typed, secret)
     if (result.status === 'connected') return onConnected(profile, result.encrypted)
     setAsking({ reason: result.reason, go: (p) => attempt(() => open(profile, p, secret)) })

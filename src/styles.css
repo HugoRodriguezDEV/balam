@@ -367,3 +367,5 @@ button[aria-pressed='true'] { border-color: var(--accent); }
 .lock-tree { display: grid; gap: 8px; list-style: none; }
 .lock-tree li { display: grid; gap: 6px; padding: 10px; background: var(--panel); border: 1px solid var(--border); }
 .lock-tree pre { margin: 0; max-height: 90px; overflow: auto; white-space: pre-wrap; font: var(--text-xs) var(--mono); color: var(--muted); }
+.app.redis { grid-template-columns: 300px minmax(0, 1fr); }
+.admin .buttons input { width: 190px; }

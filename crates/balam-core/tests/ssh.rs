@@ -8,6 +8,7 @@ use std::{
 
 use balam_core::{
     Error, Guard, Link, Result, Server, Session, Target, Tls, TlsMode,
+    redis_db::RedisSession,
     ssh::{Auth, Prompt, Prompter, Ssh, Tunnel},
 };
 
@@ -452,4 +453,45 @@ async fn vpn() {
     assert!(matches!(result, Err(Error::Lost)), "{result:?}");
     // El corte llega a los 5 s.
     assert!(start.elapsed() < Duration::from_secs(65));
+}
+
+/// El nombre solo lo conoce el bastión, y el certificado se comprueba contra él.
+#[tokio::test]
+async fn redis_through_tunnel() {
+    let (Some(dir), Ok(tls)) = (dir(), std::env::var("BALAM_TEST_REDIS")) else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let known = temp.path().join("known_hosts");
+    let llave = ssh("llave", key(&dir, "plain"));
+    let (p, _) = person(&[]);
+    for (port, mode, ok) in [
+        (56379, TlsMode::Disabled, true),
+        (56381, TlsMode::VerifyFull, true),
+        (56380, TlsMode::VerifyFull, false),
+    ] {
+        let server = Server {
+            host: "otro.example.com".into(),
+            port,
+            user: "ana".into(),
+            database: "7".into(),
+            tls: Tls {
+                mode,
+                ca: Some(format!("{tls}/ca.crt")),
+                ..Tls::default()
+            },
+            timeout_secs: 10,
+            ssh: Some(llave.clone()),
+        };
+        let to = (server.host.as_str(), port);
+        let tunnel = open(&llave, None, &p, &known, to).await.unwrap();
+        let result = RedisSession::through(&server, "balam", Some(tunnel), Guard::default()).await;
+        if ok {
+            let mut s = result.unwrap();
+            assert_eq!(s.encrypted(), mode != TlsMode::Disabled);
+            s.databases().await.unwrap();
+        } else {
+            assert!(fails(result).contains("otro servidor"));
+        }
+    }
 }

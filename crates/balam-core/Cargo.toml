@@ -15,6 +15,7 @@ redis = { version = "=1.8.1", default-features = false, features = ["tokio-comp"
 roxmltree = "0.21.2"
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
 rust_xlsxwriter = { version = "0.103.0", features = ["constant_memory"] }
+rustls-native-certs = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json = { version = "1.0.154", features = ["raw_value"] }

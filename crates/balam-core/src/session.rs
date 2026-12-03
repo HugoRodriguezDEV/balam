@@ -55,13 +55,76 @@ pub struct Transaction {
     pub manual: bool,
 }
 
+/// Las confirmaciones pendientes. La comparten todos los motores, para que las reglas sean una.
+#[derive(Default)]
+pub(crate) struct Gate {
+    pending: Option<(u64, String)>,
+    last_token: u64,
+}
+
+pub(crate) struct Asked<'a> {
+    pub risk: Risk,
+    pub commits: bool,
+    pub always: bool,
+    pub sql: &'a str,
+}
+
+impl Gate {
+    /// `name`: lo que hay que escribir para confirmar algo destructivo en un entorno crítico.
+    pub(crate) fn check(
+        &mut self,
+        guard: Guard,
+        asked: Asked<'_>,
+        name: &str,
+        confirmation: Option<&Confirmation>,
+    ) -> Result<Option<Execution>> {
+        let Asked {
+            risk,
+            commits,
+            always,
+            sql,
+        } = asked;
+        if guard.read_only && risk != Risk::Read {
+            return Err(Error::ReadOnly);
+        }
+        let needs = always
+            || commits
+            || risk >= Risk::Destructive
+            || (guard.critical && risk != Risk::Read);
+        if !needs {
+            return Ok(None);
+        }
+        let type_name = (guard.critical && risk >= Risk::Destructive).then(|| name.to_owned());
+        // `take`: cada confirmación vale una sola vez y solo para este texto.
+        let pending = self.pending.take();
+        match confirmation {
+            Some(c) if pending.is_some_and(|(t, s)| t == c.token && s == sql) => {
+                if type_name.is_some_and(|name| name != c.typed) {
+                    return Err(Error::WrongName);
+                }
+                Ok(None)
+            }
+            _ => {
+                self.last_token += 1;
+                self.pending = Some((self.last_token, sql.to_owned()));
+                Ok(Some(Execution::NeedsConfirmation {
+                    token: self.last_token,
+                    risk,
+                    type_name,
+                    commits,
+                    sql: sql.to_owned(),
+                }))
+            }
+        }
+    }
+}
+
 /// Una sola conexión por sesión: así `BEGIN`, `SET` y las tablas temporales
 /// siguen vigentes entre una ejecución y la siguiente.
 pub struct Session {
     pub(crate) conn: Conn,
     guard: Guard,
-    pending: Option<(u64, String)>,
-    next_token: u64,
+    gate: Gate,
     canceller: Arc<Canceller>,
     manual: bool,
     opened: Option<Instant>,
@@ -81,8 +144,7 @@ impl Session {
         Ok(Self {
             conn,
             guard,
-            pending: None,
-            next_token: 1,
+            gate: Gate::default(),
             canceller,
             // En un entorno crítico nada queda escrito hasta que alguien lo confirma.
             manual: guard.critical && !guard.read_only,
@@ -150,40 +212,14 @@ impl Session {
         sql: &str,
         confirmation: Option<&Confirmation>,
     ) -> Result<Option<Execution>> {
-        if self.guard.read_only && risk != Risk::Read {
-            return Err(Error::ReadOnly);
-        }
-        let needs = always
-            || commits
-            || risk >= Risk::Destructive
-            || (self.guard.critical && risk != Risk::Read);
-        if !needs {
-            return Ok(None);
-        }
-        let type_name = (self.guard.critical && risk >= Risk::Destructive)
-            .then(|| self.target().database_name());
-        // `take`: cada confirmación vale una sola vez y solo para este SQL.
-        let pending = self.pending.take();
-        match confirmation {
-            Some(c) if pending.is_some_and(|(t, s)| t == c.token && s == sql) => {
-                if type_name.is_some_and(|name| name != c.typed) {
-                    return Err(Error::WrongName);
-                }
-                Ok(None)
-            }
-            _ => {
-                let token = self.next_token;
-                self.next_token += 1;
-                self.pending = Some((token, sql.to_owned()));
-                Ok(Some(Execution::NeedsConfirmation {
-                    token,
-                    risk,
-                    type_name,
-                    commits,
-                    sql: sql.to_owned(),
-                }))
-            }
-        }
+        let name = self.target().database_name();
+        let asked = Asked {
+            risk,
+            commits,
+            always,
+            sql,
+        };
+        self.gate.check(self.guard, asked, &name, confirmation)
     }
 
     pub fn transaction(&self) -> Transaction {

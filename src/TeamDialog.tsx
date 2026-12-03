@@ -4,7 +4,7 @@ import { Dialog } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
 import { Icon } from './design/Icon'
 
-type Props = { open: boolean; profiles: api.Profile[]; team: api.Team | null; onClose: () => void; onChanged: () => void }
+type Props = { open: boolean; profiles: api.AnyProfile[]; team: api.Team | null; onClose: () => void; onChanged: () => void }
 
 export function TeamDialog(props: Props) {
   return (

@@ -8,7 +8,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Guard, Result, Target, sharing::SharedProfile, ssh::Auth};
+use crate::{Error, Guard, Place, Result, TlsMode, sharing::SharedProfile, ssh::Auth};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,12 +23,15 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub environment: Environment,
-    pub target: Target,
+    pub target: Place,
     pub read_only: bool,
     pub critical: bool,
     /// Guardar en esta computadora las consultas ejecutadas.
     #[serde(default = "yes")]
     pub history: bool,
+    /// Acepta un motor NoSQL en producción sin SSH ni TLS.
+    #[serde(default)]
+    pub allow_plain: bool,
     /// Lo que el equipo definió, si el perfil viene de un archivo compartido.
     #[serde(default)]
     pub team: Option<SharedProfile>,
@@ -39,6 +42,23 @@ fn yes() -> bool {
 }
 
 impl Profile {
+    /// MongoDB y Redis suelen quedar abiertos en la red: en producción, sin cifrar no se entra.
+    pub fn check_exposure(&self) -> Result<()> {
+        let Place::NoSql(_) = &self.target else {
+            return Ok(());
+        };
+        let covered = self
+            .target
+            .server()
+            .is_some_and(|s| s.ssh.is_some() || s.tls.mode != TlsMode::Disabled);
+        if covered || self.allow_plain || self.environment != Environment::Production {
+            return Ok(());
+        }
+        Err(Error::Other(
+            "Es producción y la conexión no usa SSH ni TLS: la contraseña y los datos viajarían sin cifrar. Actívalos, o acéptalo en el perfil.".into(),
+        ))
+    }
+
     pub fn guard(&self) -> Guard {
         Guard {
             read_only: self.read_only,
@@ -112,7 +132,7 @@ fn secret_key(p: &Profile) -> String {
             let key = format!(
                 "{}:{:?}:{}@{}:{}",
                 p.id,
-                p.target.engine(),
+                p.target.kind(),
                 s.user,
                 s.host,
                 s.port

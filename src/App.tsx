@@ -19,6 +19,7 @@ import { Grid } from './Grid'
 import { FavoritesDialog, HistoryDialog } from './Library'
 import { PlanView } from './PlanView'
 import { Profiles } from './Profiles'
+import { RedisView } from './RedisView'
 import { Results } from './Results'
 import { SettingsButton } from './Settings'
 import { Splitter } from './Splitter'
@@ -42,6 +43,7 @@ const QUESTIONS: Record<api.Risk, string> = {
 
 export function App() {
   const [profile, setProfile] = useState<api.Profile | null>(null)
+  const [redis, setRedis] = useState<api.RedisProfile | null>(null)
   const [encrypted, setEncrypted] = useState<boolean | null>(null)
   const [readOnly, setReadOnly] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
@@ -100,9 +102,10 @@ export function App() {
     api.listColumns(null).then(setColumns).catch(() => setColumns([]))
   }
 
-  async function connected(next: api.Profile, isEncrypted: boolean | null) {
-    setProfile(next)
+  async function connected(next: api.AnyProfile, isEncrypted: boolean | null) {
     setEncrypted(isEncrypted)
+    if (api.isRedis(next)) return setRedis(next)
+    setProfile(next as api.Profile)
     setReadOnly(next.read_only)
     setError('')
     await attempt(async () => { await loadTables(); await updateTx() })
@@ -285,6 +288,7 @@ export function App() {
     ]
   }, [engine, tables, columns])
 
+  if (redis) return <RedisView key={redis.id} profile={redis} encrypted={!!encrypted} onClose={() => setRedis(null)} />
   if (!profile) return <Profiles onConnected={connected} />
   const where = api.describeTarget(profile.target)
   const manualLabel = tx.manual ? 'Transacciones manuales' : 'Confirma solo'
