@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { confirmed } from './Admin'
 import * as api from './api'
-import { ConfirmDialog } from './design/Dialog'
+import { verb, ConfirmDialog } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { Tabs } from './design/Tabs'
@@ -77,8 +77,8 @@ export function RedisView({ profile, encrypted, onClose }: { profile: api.RedisP
   }
   useEffect(() => void attempt(load), [])
 
+  // La llave anterior se queda a la vista hasta que llega la nueva: nada parpadea.
   const openKey = async (key: api.Bytes) => {
-    setOpen(null)
     setOpen({ key, content: await api.redisRead(key, null) })
     setTab('key')
   }
@@ -199,7 +199,7 @@ export function RedisView({ profile, encrypted, onClose }: { profile: api.RedisP
         env={profile.environment}
         target={where}
         sql={asked?.sql ?? ''}
-        action="Ejecutar"
+        action={verb(asked?.title)}
         typeToConfirm={asked?.type_name ?? undefined}
         onCancel={() => asked?.answer(null)}
         onConfirm={(typed) => asked?.answer({ token: asked.token, typed })}
@@ -255,7 +255,7 @@ function KeyView({ name, content, busy, readOnly, change, onMore, onReload }: Ke
           <input type="number" min={1} required aria-label="Segundos para vencer" placeholder="Segundos para vencer" value={seconds} onChange={(e) => setSeconds(e.target.value)} />
           <button disabled={locked}>Cambiar vencimiento</button>
           {content.ttl !== null && <button type="button" disabled={locked} onClick={() => save({ type: 'ttl', ms: null })}>Que no venza</button>}
-          <button type="button" className="danger" disabled={locked} onClick={() => change(name, { type: 'delete-key' }, `Eliminar ${show(name)}`, 'Llave eliminada.')}><Icon name="delete" />Eliminar llave</button>
+          <button type="button" className="danger-quiet push-right" disabled={locked} onClick={() => change(name, { type: 'delete-key' }, `Eliminar ${show(name)}`, 'Llave eliminada.')}><Icon name="delete" />Eliminar llave</button>
         </form>
         {content.cut && <p className="notice warning"><Icon name="warning" /><span>Es demasiado grande para mostrarse completo, así que esa parte no se puede editar aquí.</span></p>}
       </section>
@@ -312,7 +312,7 @@ function Row({ item, kind, disabled, onSave, onRemove }: RowProps) {
           {draft === null ? (
             <>
               {editable && <button disabled={disabled} onClick={() => setDraft(current)}>Editar</button>}
-              <button className="danger" disabled={disabled} onClick={onRemove}>Quitar</button>
+              <button className="danger-quiet" disabled={disabled} onClick={onRemove}>Quitar</button>
             </>
           ) : (
             <>

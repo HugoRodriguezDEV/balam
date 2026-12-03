@@ -6,6 +6,8 @@ type Props = {
   engine: api.Engine
   database: string
   tables: api.Table[]
+  /** Todavía no llega la lista: no es lo mismo que una base vacía. */
+  loading: boolean
   busy: boolean
   onRefresh: () => void
   onDatabase: (name: string) => void
@@ -19,7 +21,7 @@ type Props = {
 const KINDS: Record<api.RoutineKind, string> = { function: 'Funciones', procedure: 'Procedimientos', trigger: 'Triggers' }
 const LIMIT = 500
 
-export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase, onOpen, onStructure, onAdmin, onText, onError }: Props) {
+export function Explorer({ engine, database, tables, loading, busy, onRefresh, onDatabase, onOpen, onStructure, onAdmin, onText, onError }: Props) {
   const [filter, setFilter] = useState('')
   const [databases, setDatabases] = useState<string[]>([])
   const [routines, setRoutines] = useState<api.Routine[]>([])
@@ -35,7 +37,8 @@ export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase
   const schemas = useMemo(() => {
     const groups = new Map<string, api.Table[]>()
     for (const t of tables) {
-      if (!t.name.toLowerCase().includes(wanted)) continue
+      // «public.users» también encuentra la tabla.
+      if (!`${t.schema}.${t.name}`.toLowerCase().includes(wanted)) continue
       const group = groups.get(t.schema)
       if (group) group.push(t)
       else groups.set(t.schema, [t])
@@ -53,14 +56,16 @@ export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase
             {databases.map((d) => <option key={d}>{d}</option>)}
           </select>
         )}
-        <button className="structure-button" onClick={onStructure} disabled={busy}><Icon name="diagram" />Estructura y diagrama</button>
-        <button className="structure-button" onClick={onAdmin}><Icon name="settings" />Administración</button>
         <div className="search">
           <input type="search" aria-label="Filtrar objetos" placeholder="Filtrar objetos" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <button className="square" onClick={onRefresh} disabled={busy} aria-label="Actualizar" title="Actualizar"><Icon name="refresh" /></button>
         </div>
+        <div className="explorer-tools">
+          <button onClick={onStructure} disabled={busy} title="Estructura y diagrama"><Icon name="diagram" />Estructura</button>
+          <button onClick={onAdmin} title="Administración"><Icon name="settings" />Administración</button>
+        </div>
       </div>
-      <div className="tree">
+      <div className="tree" aria-busy={loading}>
         {schemas.map(([schema, items]) => (
           <section key={schema}>
             <h2 title={schema}>{schema}</h2>
@@ -68,7 +73,8 @@ export function Explorer({ engine, database, tables, busy, onRefresh, onDatabase
             {items.length > LIMIT && <p className="hint">Hay {items.length - LIMIT} más. Escribe en el filtro para encontrarlas.</p>}
           </section>
         ))}
-        {schemas.length === 0 && <p className="empty">{tables.length ? 'Ninguna tabla coincide.' : 'Esta base no tiene tablas que puedas ver.'}</p>}
+        {loading && <p className="empty">Cargando tablas…</p>}
+        {!loading && schemas.length === 0 && <p className="empty">{tables.length ? 'Ninguna tabla coincide.' : 'Esta base no tiene tablas que puedas ver.'}</p>}
         {(Object.keys(KINDS) as api.RoutineKind[])
           // SQLite solo tiene triggers.
           .filter((kind) => engine !== 'sqlite' || kind === 'trigger')
@@ -118,6 +124,7 @@ function TableItem({ table, onOpen }: { table: api.Table; onOpen: (t: api.Table)
       {open && (
         <ul className="columns">
           {error && <li className="error">{error}</li>}
+          {!error && columns === null && <li className="meta">Cargando…</li>}
           {columns?.length === 0 && <li>Tu usuario no puede ver sus columnas.</li>}
           {columns?.map((c) => (
             <li key={c.name} title={`${c.name} ${c.kind}`}><span>{c.name}</span> <small>{c.kind}{c.nullable ? '' : ' · no nulo'}</small></li>

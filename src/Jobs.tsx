@@ -215,7 +215,7 @@ export function Jobs({ profile, busy, readOnly, attempt, ask, onToast }: Section
                 <p className="buttons">
                   {engine !== 'mysql' && <button disabled={busy} onClick={() => attempt(async () => setRuns(runs?.job.id === j.id ? null : { job: j, list: await api.jobRuns(j) }))}><Icon name="history" />Ejecuciones</button>}
                   <button disabled={busy || readOnly} onClick={() => change({ type: j.active ? 'pause' : 'resume', job: j }, `${j.active ? 'Pausar' : 'Reanudar'} ${j.name}`, j.active ? 'Tarea en pausa.' : 'Tarea activa.')}>{j.active ? 'Pausar' : 'Reanudar'}</button>
-                  <button className="danger" disabled={busy || readOnly} onClick={() => change({ type: 'delete', job: j }, `Eliminar ${j.name}`, 'Tarea eliminada.')}><Icon name="delete" />Eliminar</button>
+                  <button className="danger-quiet push-right" disabled={busy || readOnly} onClick={() => change({ type: 'delete', job: j }, `Eliminar ${j.name}`, 'Tarea eliminada.')}><Icon name="delete" />Eliminar</button>
                 </p>
                 {runs?.job.id === j.id && (!runs.list.length ? <p>El servidor no guarda ejecuciones de esta tarea.</p> : (
                   <div className="scroll" tabIndex={0}>

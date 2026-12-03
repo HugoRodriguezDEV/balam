@@ -106,7 +106,11 @@ function TableForm({ schema: first, engine, model, onAdd, onClose }: Props & { s
     <Frame
       ready={ready}
       onClose={onClose}
-      onSubmit={() => onAdd([{ type: 'create-table', table: { schema, name }, columns, primary_key: columns.filter((_, i) => key[i]).map((c) => c.name) }])}
+      onSubmit={() => {
+        // Un espacio al final crearía un nombre como "users ", que luego nadie encuentra.
+        const clean = columns.map(tidyColumn)
+        onAdd([{ type: 'create-table', table: { schema, name: name.trim() }, columns: clean, primary_key: clean.filter((_, i) => key[i]).map((c) => c.name) }])
+      }}
     >
       <div className="pair">
         <label>Nombre<input data-initial-focus value={name} spellCheck={false} onChange={(e) => setName(e.target.value)} /></label>
@@ -146,7 +150,7 @@ function TableForm({ schema: first, engine, model, onAdd, onClose }: Props & { s
 function RenameForm({ table, onAdd, onClose }: Props & { table: api.TableSchema }) {
   const [name, setName] = useState(table.name)
   return (
-    <Frame ready={!!name.trim() && name !== table.name} onClose={onClose} onSubmit={() => onAdd([{ type: 'rename-table', table: at(table), to: name }])}>
+    <Frame ready={!!name.trim() && name.trim() !== table.name} onClose={onClose} onSubmit={() => onAdd([{ type: 'rename-table', table: at(table), to: name.trim() }])}>
       <label>Nombre nuevo<input data-initial-focus value={name} spellCheck={false} onChange={(e) => setName(e.target.value)} /></label>
       <p className="hint">Las vistas, funciones y aplicaciones que usan el nombre anterior pueden dejar de funcionar.</p>
     </Frame>
@@ -154,7 +158,8 @@ function RenameForm({ table, onAdd, onClose }: Props & { table: api.TableSchema 
 }
 
 function ColumnForm({ table, column, engine, onAdd, onClose }: Props & { table: api.TableSchema; column: api.ColumnDef | null }) {
-  const [value, setValue] = useState(column ?? blank(engine))
+  const [raw, setValue] = useState(column ?? blank(engine))
+  const value = tidyColumn(raw)
   const changed = column && (value.kind !== column.kind || value.nullable !== column.nullable || value.default !== column.default)
   const renamed = column && value.name !== column.name
   function submit() {
@@ -166,9 +171,13 @@ function ColumnForm({ table, column, engine, onAdd, onClose }: Props & { table: 
   }
   return (
     <Frame ready={!!value.name.trim() && !!value.kind.trim() && (!column || !!changed || !!renamed)} onClose={onClose} onSubmit={submit}>
-      <ColumnFields value={value} onChange={setValue} />
+      <ColumnFields value={raw} onChange={setValue} />
     </Frame>
   )
+}
+
+function tidyColumn(c: api.ColumnDef): api.ColumnDef {
+  return { ...c, name: c.name.trim(), kind: c.kind.trim(), default: c.default?.trim() || null }
 }
 
 /** Columnas en el orden en que se eligen. */

@@ -22,8 +22,10 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
   const set = (change: Partial<api.AnyProfile>) => onChange({ ...profile, ...change })
   const setServer = (change: Partial<api.Server>) => set({ target: { ...target, ...change } as api.Place })
   const server = target.engine === 'sqlite' ? null : target
+  const [raised, setRaised] = useState(false)
 
   function setEnvironment(environment: Environment) {
+    setRaised(environment === 'production')
     if (environment !== 'production') return set({ environment })
     set({
       environment,
@@ -71,6 +73,12 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
           </label>
         ))}
       </fieldset>
+      {raised && (
+        <p className="notice info" role="status">
+          <Icon name="info" />
+          <span>Para producción se activaron solo lectura, confirmar cada escritura{server ? ' y TLS que verifica la CA y el servidor' : ''}. Puedes cambiarlos abajo.</span>
+        </p>
+      )}
       <fieldset className="choices">
         <legend>Motor</legend>
         {(Object.keys(api.ENGINES) as api.Kind[]).map((id) => (
@@ -87,7 +95,19 @@ export function ProfileForm({ profile, onChange, password, onPassword, sshSecret
         <>
           {target.engine === 'mongo' && <MongoUri onParsed={(t, secret) => { setServer({ ...t, ssh: target.ssh, timeout_secs: target.timeout_secs, tls: { ...target.tls, mode: t.tls.mode } }); onPassword(secret) }} />}
           <div className="row">
-            <label>Servidor<input value={target.host} onChange={(e) => setServer({ host: e.target.value })} spellCheck={false} required /></label>
+            <label>Servidor<input
+                value={target.host}
+                onChange={(e) => setServer({ host: e.target.value })}
+                onPaste={(e) => {
+                  // «servidor:5432» pegado de otro lado: el puerto va a su campo.
+                  const found = /^\s*([^\s:/\\]+):(\d{1,5})\s*$/.exec(e.clipboardData.getData('text'))
+                  if (!found || +found[2] > 65535) return
+                  e.preventDefault()
+                  setServer({ host: found[1], port: +found[2] })
+                }}
+                spellCheck={false}
+                required
+              /></label>
             <label>
               Puerto
               <input type="number" min={1} max={65535} value={target.port || ''} onChange={(e) => setServer({ port: e.target.valueAsNumber || 0 })} required />

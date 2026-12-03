@@ -4,6 +4,7 @@ import { Compare } from './Compare'
 import { Copy } from './Copy'
 import { Icon } from './design/Icon'
 import type { IconName } from './design/icons'
+import { Tabs } from './design/Tabs'
 import { Jobs } from './Jobs'
 import { Monitor } from './Monitor'
 import { Supabase } from './Supabase'
@@ -40,19 +41,27 @@ const SECTIONS: { id: string; label: string; icon: IconName; body: (p: SectionPr
 
 export function Admin(props: AdminProps) {
   const [section, setSection] = useState(SECTIONS[0].id)
+  // Las secciones visitadas siguen montadas: cambiar de sección no borra lo que llevabas.
+  const [visited, setVisited] = useState([SECTIONS[0].id])
+  const go = (id: string) => {
+    setSection(id)
+    setVisited((all) => (all.includes(id) ? all : [...all, id]))
+  }
+  const available = SECTIONS.filter((s) => s.id !== 'supabase' || props.profile.target.engine === 'postgres')
   const [other, setOther] = useState<Other | null>(null)
   // Al cerrar la pestaña no debe quedar una conexión abierta de más.
   useEffect(() => () => void api.disconnectOther(), [])
   return (
     <div className="admin" hidden={props.hidden}>
-      <div className="grid-bar">
-        {SECTIONS.filter((s) => s.id !== 'supabase' || props.profile.target.engine === 'postgres').map((s) => (
-          <button key={s.id} aria-pressed={section === s.id} onClick={() => setSection(s.id)}><Icon name={s.icon} />{s.label}</button>
-        ))}
-        <span className="push" />
-        <button onClick={props.onClose}><Icon name="close" />Cerrar</button>
+      <div className="admin-nav">
+        <Tabs label="Secciones de administración" panelId="admin-panel" active={section} onSelect={go} tabs={available.map((s) => ({ id: s.id, label: s.label }))} />
+        <button className="square quiet" onClick={props.onClose} aria-label="Cerrar administración" title="Cerrar administración"><Icon name="close" /></button>
       </div>
-      <div className="admin-body" tabIndex={0}>{SECTIONS.find((s) => s.id === section)!.body({ ...props, other, setOther })}</div>
+      <div className="admin-body" id="admin-panel" role="tabpanel" tabIndex={0}>
+        {available.filter((s) => visited.includes(s.id)).map((s) => (
+          <div key={s.id} hidden={s.id !== section}>{s.body({ ...props, hidden: props.hidden || s.id !== section, other, setOther })}</div>
+        ))}
+      </div>
     </div>
   )
 }

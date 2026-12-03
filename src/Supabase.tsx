@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react'
 import { confirmed, type SectionProps } from './Admin'
 import * as api from './api'
 import { Icon } from './design/Icon'
+import { SureButton } from './design/SureButton'
+
+/** Acepta la referencia sola, la dirección del panel o la del proyecto, y deja solo la referencia. */
+export function projectRef(text: string) {
+  const found = /supabase\.com\/dashboard\/project\/([a-z0-9]{20})/.exec(text) ?? /\b([a-z0-9]{20})\.supabase\.(?:co|in)\b/.exec(text)
+  return found ? found[1] : text
+}
 
 const STATUS: Record<string, string> = { ACTIVE: 'activa', REMOVED: 'eliminada', THROTTLED: 'limitada' }
 
@@ -42,10 +49,10 @@ export function Supabase({ busy, readOnly, attempt, ask, onToast }: SectionProps
   if (project === null) {
     return (
       <div className="admin-stack">
-        <form onSubmit={(e) => { e.preventDefault(); void attempt(async () => { await api.setSupabase([reference, token]); setToken(''); setProject(reference.trim()) }) }}>
+        <form onSubmit={(e) => { e.preventDefault(); void attempt(async () => { await api.setSupabase([reference.trim(), token.trim()]); setToken(''); setProject(reference.trim()) }) }}>
           <h3>Conectar un proyecto de Supabase</h3>
           <p className="hint">Es opcional. Sin esto, Balam nunca contacta a Supabase.</p>
-          <label>Referencia del proyecto<input required value={reference} onChange={(e) => setReference(e.target.value)} placeholder="20 letras, en la dirección del panel" spellCheck={false} /></label>
+          <label>Referencia del proyecto<input required value={reference} onChange={(e) => setReference(projectRef(e.target.value))} placeholder="Pega la referencia o la dirección del panel" spellCheck={false} /></label>
           <label>Token de acceso<input required type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" /></label>
           <p className="notice warning"><Icon name="warning" /><span>Un token personal da acceso a toda tu cuenta de Supabase, no solo a este proyecto. Si tu plan permite limitar sus permisos, dale solo los de Edge Functions, secretos y lectura del proyecto. Se guarda en el llavero del sistema y solo se envía a api.supabase.com. Para revocarlo: supabase.com/dashboard/account/tokens.</span></p>
           <p className="buttons"><button className="primary" disabled={busy}><Icon name="connect" />Conectar</button></p>
@@ -60,7 +67,16 @@ export function Supabase({ busy, readOnly, attempt, ask, onToast }: SectionProps
         <h3>{overview ? `${overview.project} (${project})` : project}</h3>
         <p className="buttons">
           <button className={overview ? undefined : 'primary'} disabled={busy} onClick={() => attempt(load)}><Icon name="refresh" />{overview ? 'Actualizar' : 'Ver funciones'}</button>
-          <button disabled={busy} onClick={() => attempt(async () => { await api.setSupabase(null); setProject(null); setOverview(null); setSeen(null); onToast('Token olvidado. Para anularlo del todo, revócalo en Supabase.') })}><Icon name="disconnect" />Desconectar y olvidar el token</button>
+          <span className="push" />
+          <SureButton
+            disabled={busy}
+            title="Olvidar el token de Supabase"
+            text="Balam lo borra del llavero y deja de contactar a este proyecto. Para volver a usarlo tendrás que pegar el token otra vez."
+            action="Olvidar el token"
+            onConfirm={() => attempt(async () => { await api.setSupabase(null); setProject(null); setOverview(null); setSeen(null); onToast('Token olvidado. Para anularlo del todo, revócalo en Supabase.') })}
+          >
+            <Icon name="disconnect" />Desconectar y olvidar el token
+          </SureButton>
         </p>
         {warning && <p className="notice warning" role="status"><Icon name="warning" /><span>{warning}</span></p>}
       </section>
@@ -84,7 +100,7 @@ export function Supabase({ busy, readOnly, attempt, ask, onToast }: SectionProps
                         <td>
                           <span className="buttons">
                             <button disabled={busy} onClick={() => attempt(async () => setSeen({ slug: f.slug, source: await api.supabaseSource(f.slug) }))}>Ver código</button>
-                            <button className="danger" disabled={busy || readOnly} onClick={() => attempt(() => finish(`Eliminar ${f.slug}`, 'Función eliminada.', (c) => api.supabaseDelete(f.slug, f.version, c)))}>Eliminar</button>
+                            <button className="danger-quiet" disabled={busy || readOnly} onClick={() => attempt(() => finish(`Eliminar ${f.slug}`, 'Función eliminada.', (c) => api.supabaseDelete(f.slug, f.version, c)))}>Eliminar</button>
                           </span>
                         </td>
                       </tr>

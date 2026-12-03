@@ -23,20 +23,28 @@ Densa, sobria y clara: es una herramienta que se usa todo el día. Para verlo to
 - **IBM Plex Sans** para la interfaz y **JetBrains Mono** para SQL y datos. Van incluidas en la app; no se descarga nada.
 - Tamaños de 12, 13, 14 y 20 px. Espacio en múltiplos de 4. Radio único de 4 px.
 
-## Movimiento
-- Solo respuesta al presionar y cambios de color. Lo que se hace con el teclado no se anima.
+## Movimiento y espera
+- Solo respuesta al presionar y cambios de color. Lo que se hace con el teclado no se anima, y una fila de lista o una pestaña no se encoge al presionarla.
 - Se respeta "reducir movimiento".
+- **Lo rápido no parpadea:** Cancelar, «Ejecutando…» y el atenuado de botones y tablas aparecen solo si la acción pasa de 400 ms (300 ms en CSS). Pasado un segundo, la barra de estado cuenta los segundos y recuerda que `Esc` cancela.
+- Mientras Balam espera una confirmación, no corre ningún contador.
+- Una vista que carga dice «Cargando…»; nunca muestra un vacío falso como «no hay tablas».
 
 ## Componentes
 | Componente | Uso |
 |---|---|
 | `Dialog`, `ConfirmDialog` | El foco empieza en "Cancelar" y `Enter` en el campo no confirma |
-| `Tabs` | Flechas, Inicio y Fin |
+| `Tabs` | Flechas, Inicio y Fin; con `onClose`, se cierran con ×, clic central, Supr o `Ctrl+W` |
+| `SureButton` | Botón que confirma con un diálogo antes de una acción que no se deshace |
 | `Menu` | Menú contextual; se monta al abrir |
 | `Toast` | Los errores no desaparecen solos |
 | `EnvBadge`, `Icon`, `Mark` | Entorno, iconos y símbolo |
 
-- Una sola acción principal (`button.primary`) por vista.
+- Una sola acción principal (`button.primary`) por vista. Un botón desactivado dice qué falta, en `title` o en una pista al lado.
+- **Peso del rojo:** `button.danger` (rojo sólido) solo confirma, dentro de un diálogo. Borrar en una fila o barra usa `button.danger-quiet` y va al otro extremo de las acciones frecuentes (`push-left` o `push-right`).
+- Lo que no se deshace y no pasa por el núcleo (olvidar un token, dejar de respaldar, borrar el historial) se confirma con `SureButton` o en el mismo panel.
+- Cambiar de conexión, de sección o de pestaña nunca borra en silencio lo que estabas escribiendo.
+- Los campos de texto recortan los espacios de los bordes antes de guardar; pegar `servidor:puerto` o una dirección del panel de Supabase se separa solo.
 - Un botón de solo icono (`button.square`) lleva `aria-label` y `title`.
 - Cada vista define sus estados: vacío, cargando, error y con datos. El error dice qué pasó y usa `role="alert"`.
 - El texto largo se recorta con puntos suspensivos y queda completo en `title`.
