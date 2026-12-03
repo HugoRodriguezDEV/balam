@@ -125,10 +125,25 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
     body.current?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`)?.focus()
   }
 
+  /** Borrar o conservar la fila activa; una fila nueva simplemente se quita. */
+  function toggleRow(r: number) {
+    const rows = page?.rows.length ?? 0
+    if (r >= rows) return setInserts(inserts.filter((_, i) => i !== r - rows))
+    setDeletes(deletes.includes(r) ? deletes.filter((d) => d !== r) : [...deletes, r])
+  }
+
   function onKeyDown(e: KeyboardEvent) {
     if (editing) return
     const [r, c] = active
-    if (e.key === 'ArrowUp') move(r - 1, c)
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+      const value = all[r]?.[columns[c]?.name]
+      void navigator.clipboard.writeText(value === null || value === undefined ? '' : show(value))
+      return
+    }
+    if (e.key === 'Delete' && editable) toggleRow(r)
+    else if (e.key === 'Home') move(r, 0)
+    else if (e.key === 'End') move(r, columns.length - 1)
+    else if (e.key === 'ArrowUp') move(r - 1, c)
     else if (e.key === 'ArrowDown') move(r + 1, c)
     else if (e.key === 'ArrowLeft') move(r, c - 1)
     else if (e.key === 'ArrowRight') move(r, c + 1)
@@ -139,11 +154,12 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
 
   const canEdit = (r: number, c: number) => editable && columns[c]?.editable && !deletes.includes(r)
 
-  function finish(value: api.Cell | undefined) {
+  /** `next`: se confirmó con Enter, así que se baja a la fila siguiente, como en una hoja de cálculo. */
+  function finish(value: api.Cell | undefined, next = false) {
     const [r, c] = active
     if (value !== undefined) setCell(r, columns[c].name, value)
     setEditing(false)
-    requestAnimationFrame(() => move(r, c))
+    requestAnimationFrame(() => move(next ? r + 1 : r, c))
   }
 
   function toggleSort(column: string, add: boolean) {
@@ -156,6 +172,7 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
   }
 
   const locked = changes > 0 || busy
+  const why = changes > 0 ? 'Aplica o descarta los cambios primero' : undefined
   const all = [...(page?.rows ?? []).map((cells) => toValues(cells)), ...inserts]
 
   return (
@@ -178,7 +195,12 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
           )
         })}
         <button type="button" disabled={!columns.length} onClick={() => setDraft([...draft, { column: columns[0].name, op: 'equals', value: '' }])}><Icon name="filter" />Agregar filtro</button>
-        {(draft.length > 0 || filters.length > 0) && <button disabled={locked}>Filtrar</button>}
+        {(draft.length > 0 || filters.length > 0) && (
+          // Un filtro escrito pero sin aplicar se nota: lo que ves todavía no lo usa.
+          <button disabled={locked} title={why ?? (JSON.stringify(draft) !== JSON.stringify(filters) ? 'Hay cambios en los filtros sin aplicar' : undefined)}>
+            Filtrar{JSON.stringify(draft) !== JSON.stringify(filters) && ' •'}
+          </button>
+        )}
         <span className="push" />
         {!table.view && <button type="button" onClick={onStructure} disabled={busy}><Icon name="schema" />Estructura</button>}
         <button type="button" onClick={() => onExport([
@@ -191,7 +213,7 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
             truncated: false,
           } } },
         ])}><Icon name="export" />Exportar</button>
-        <button type="button" className="square" disabled={locked} onClick={load} aria-label="Recargar datos" title="Recargar datos"><Icon name="refresh" /></button>
+        <button type="button" className="square" disabled={locked} onClick={load} aria-label="Recargar datos" title={why ?? 'Recargar datos'}><Icon name="refresh" /></button>
         <button type="button" onClick={onClose}>Cerrar tabla</button>
       </form>
 
@@ -221,7 +243,7 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
                 const s = sort[index]
                 return (
                   <th key={c.name} scope="col" aria-sort={s ? (s.desc ? 'descending' : 'ascending') : undefined}>
-                    <button disabled={locked} onClick={(e) => toggleSort(c.name, e.shiftKey)} title={`${c.kind}${c.key ? ', llave' : ''}. Clic ordena; con Mayús, agrega otra columna.`}>
+                    <button disabled={locked} onClick={(e) => toggleSort(c.name, e.shiftKey)} title={why ?? `${c.kind}${c.key ? ', llave' : ''}. Clic ordena; con Mayús, agrega otra columna.`}>
                       {c.key && <Icon name="primary-key" />}{c.name}{s && <span>{s.desc ? '↓' : '↑'}{sort.length > 1 && index + 1}</span>}
                     </button>
                   </th>
@@ -236,16 +258,9 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
               const gone = deletes.includes(r)
               return (
                 <tr key={isNew ? `new-${r - rows}` : r} className={isNew ? 'added' : gone ? 'removed' : undefined}>
-                  <th scope="row" className="number">
-                    {editable ? (
-                      <button
-                        aria-label={isNew ? 'Quitar fila nueva' : gone ? 'Conservar fila' : 'Marcar para borrar'}
-                        title={isNew ? 'Quitar fila nueva' : gone ? 'Conservar fila' : 'Marcar para borrar'}
-                        onClick={() => isNew ? setInserts(inserts.filter((_, i) => i !== r - rows)) : setDeletes(gone ? deletes.filter((d) => d !== r) : [...deletes, r])}
-                      >
-                        <span>{isNew ? '+' : offset + r + 1}</span><Icon name={gone ? 'rollback' : 'delete'} />
-                      </button>
-                    ) : offset + r + 1}
+                  {/* El número solo elige la fila; borrar es Supr o el botón de abajo. */}
+                  <th scope="row" className={active[0] === r ? 'number current' : 'number'} onClick={() => move(r, active[1])}>
+                    {isNew ? '+' : offset + r + 1}
                   </th>
                   {columns.map((c, i) => {
                     const changed = !isNew && !!updates[r] && c.name in updates[r]
@@ -273,12 +288,13 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
             })}
           </tbody>
         </table>
+        {!page && busy && <p className="empty">Cargando filas…</p>}
         {page && all.length === 0 && <p className="empty">No hay filas{filters.length > 0 && ' con estos filtros'}.</p>}
       </div>
 
       <div className="grid-bar">
-        <button disabled={locked || offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Anterior</button>
-        <button disabled={locked || !page?.more} onClick={() => setOffset(offset + limit)}>Siguiente</button>
+        <button disabled={locked || offset === 0} title={why} onClick={() => setOffset(Math.max(0, offset - limit))}>Anterior</button>
+        <button disabled={locked || !page?.more} title={why} onClick={() => setOffset(offset + limit)}>Siguiente</button>
         <span className="hint">{page && page.rows.length > 0 && `Filas ${(offset + 1).toLocaleString('es-MX')} a ${(offset + page.rows.length).toLocaleString('es-MX')}`}</span>
         <select aria-label="Filas por página" value={limit} disabled={locked} onChange={(e) => { setOffset(0); setLimit(Number(e.target.value)) }}>
           {SIZES.map((n) => <option key={n} value={n}>{n} por página</option>)}
@@ -287,6 +303,9 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
         {editable && (
           <>
             <button disabled={busy} onClick={() => { setInserts([...inserts, {}]) }}><Icon name="add" />Agregar fila</button>
+            <button className="danger-quiet" disabled={busy || !all.length} title="Supr" onClick={() => toggleRow(active[0])}>
+              {active[0] >= (page?.rows.length ?? 0) ? <><Icon name="close" />Quitar fila nueva</> : deletes.includes(active[0]) ? <><Icon name="rollback" />Conservar fila {offset + active[0] + 1}</> : <><Icon name="delete" />Borrar fila {offset + active[0] + 1}</>}
+            </button>
             <button disabled={!changes || busy} onClick={discard}>Descartar</button>
             <button className="primary" disabled={!changes || busy || editing} onClick={apply}>Aplicar{changes > 0 && ` (${changes})`}…</button>
           </>
@@ -296,13 +315,13 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
   )
 }
 
-function CellEditor({ value, column, onDone }: { value: api.Cell; column: api.GridColumn; onDone: (v: api.Cell | undefined) => void }) {
+function CellEditor({ value, column, onDone }: { value: api.Cell; column: api.GridColumn; onDone: (v: api.Cell | undefined, next?: boolean) => void }) {
   const [text, setText] = useState(typeof value === 'string' ? value : '')
   const done = useRef(false)
-  const end = (v: api.Cell | undefined) => {
+  const end = (v: api.Cell | undefined, next = false) => {
     if (done.current) return
     done.current = true
-    onDone(v)
+    onDone(v, next)
   }
   // Salir sin escribir nada no debe convertir un NULL en texto vacío.
   const result = () => (value === null && text === '' ? undefined : text)
@@ -318,7 +337,7 @@ function CellEditor({ value, column, onDone }: { value: api.Cell; column: api.Gr
         onFocus={(e) => e.currentTarget.select()}
         onBlur={() => end(result())}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); end(result()) }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); end(result(), true) }
           if (e.key === 'Escape') { e.stopPropagation(); end(undefined) }
         }}
       />

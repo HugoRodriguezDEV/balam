@@ -42,6 +42,7 @@ export function Structure(props: Props) {
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [review, setReview] = useState<api.SchemaPlan | null>(null)
+  const [discarding, setDiscarding] = useState(false)
   const [failed, setFailed] = useState<Extract<api.SchemaApplied, { status: 'failed' }> | null>(null)
   const diagram = useRef<DiagramHandle>(null)
 
@@ -177,7 +178,9 @@ export function Structure(props: Props) {
         <button className="square" onClick={onClose} aria-label="Cerrar estructura" title="Cerrar"><Icon name="close" /></button>
       </div>
       <div className={current ? 'structure-body with-detail' : 'structure-body'}>
-        {saved?.length === 0 && !model.length ? (
+        {saved === null ? (
+          <p className="empty">Cargando estructura…</p>
+        ) : saved.length === 0 && !model.length ? (
           <p className="empty">Esta base no tiene tablas. Crea la primera con «Tabla nueva».</p>
         ) : list ? (
           <ul className="structure-list" aria-label="Tablas y relaciones">
@@ -230,11 +233,20 @@ export function Structure(props: Props) {
             ))}
           </ol>
           <span className="push" />
-          <button disabled={busy} onClick={() => setPending([])}>Descartar todo</button>
+          {/* Lejos de «Revisar SQL»: descartar varios cambios no se deshace. */}
+          <button className="danger-quiet" disabled={busy} onClick={() => (changes.length < 2 ? setPending([]) : setDiscarding(true))}>Descartar todo</button>
+          <span className="gap" />
           <button className="primary" disabled={!editable} onClick={() => attempt(async () => setReview(await api.planSchema(changes)))}>Revisar SQL ({changes.length})</button>
         </section>
       )}
       <StructureForm editing={editing} engine={engine} production={profile.environment === 'production'} model={model} check={check} onAdd={add} onClose={() => setEditing(null)} />
+      <Dialog open={discarding} title={`Descartar ${changes.length} cambios`} onClose={() => setDiscarding(false)}>
+        <p>Se pierden todos los cambios pendientes. La base no ha cambiado.</p>
+        <footer>
+          <button data-initial-focus onClick={() => setDiscarding(false)}>Conservarlos</button>
+          <button className="danger" onClick={() => { setDiscarding(false); setPending([]) }}>Descartar</button>
+        </footer>
+      </Dialog>
       <Dialog open={!!review} title="Cambios de estructura" onClose={() => setReview(null)}>
         <div className="review">
           {review?.warnings.map((w) => <p key={w} className="notice warning"><Icon name="warning" /><span>{w}</span></p>)}

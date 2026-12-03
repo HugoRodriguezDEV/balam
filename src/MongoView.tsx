@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { confirmed } from './Admin'
 import * as api from './api'
-import { ConfirmDialog } from './design/Dialog'
+import { verb, ConfirmDialog } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { Tabs } from './design/Tabs'
@@ -233,7 +233,7 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
         env={profile.environment}
         target={where}
         sql={asked?.sql ?? ''}
-        action="Ejecutar"
+        action={verb(asked?.title)}
         typeToConfirm={asked?.type_name ?? undefined}
         onCancel={() => asked?.answer(null)}
         onConfirm={(typed) => asked?.answer({ token: asked.token, typed })}
@@ -314,7 +314,7 @@ function DocumentItem({ doc, busy, locked, edit }: { doc: api.MongoDoc; busy: bo
       {edit && text !== null && (
         <span className="buttons">
           <button disabled={busy || locked} onClick={() => setDraft(text)}>Editar</button>
-          <button className="danger" disabled={busy || locked} onClick={() => edit({ type: 'delete', old: text }, 'Eliminar el documento', 'Documento eliminado.')}><Icon name="delete" />Eliminar</button>
+          <button className="danger-quiet push-right" disabled={busy || locked} onClick={() => edit({ type: 'delete', old: text }, 'Eliminar el documento', 'Documento eliminado.')}><Icon name="delete" />Eliminar</button>
         </span>
       )}
     </li>

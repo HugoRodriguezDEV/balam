@@ -33,6 +33,20 @@ const STRUCTURE = 'structure'
 const ADMIN = 'admin'
 const NO_TX: api.Transaction = { state: 'none', seconds: 0, manual: false }
 const tabId = (t: api.Table) => `${t.schema}.${t.name}`
+/** Lo que tarde menos que esto no muestra Cancelar ni «trabajando»: no parpadea nada. */
+const SLOW_MS = 400
+
+function stored(key: string, fallback: number) {
+  try {
+    const value = Number(localStorage.getItem(key))
+    return Number.isFinite(value) && value > 0 ? value : fallback
+  } catch {
+    return fallback
+  }
+}
+function store(key: string, value: number) {
+  try { localStorage.setItem(key, String(value)) } catch { /* sin almacenamiento, no pasa nada */ }
+}
 
 type Asked = api.Question & { title?: string; answer: (c: api.Confirmation | null) => void }
 const QUESTIONS: Record<api.Risk, string> = {
@@ -66,11 +80,16 @@ export function App() {
   const [tx, setTx] = useState(NO_TX)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // Segundos de la acción en curso; `null` mientras sea rápida.
+  const [slow, setSlow] = useState<number | null>(null)
+  const [selected, setSelected] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [showPlan, setShowPlan] = useState(true)
   const [toast, setToast] = useState<Message | null>(null)
   const [exporting, setExporting] = useState<{ label: string; source: api.Source }[] | null>(null)
   const [panel, setPanel] = useState<'history' | 'favorites' | null>(null)
-  const [sidebar, setSidebar] = useState(240)
-  const [editor, setEditor] = useState(40)
+  const [sidebar, setSidebar] = useState(() => stored('balam.sidebar', 240))
+  const [editor, setEditor] = useState(() => stored('balam.editor', 40))
   const view = useRef<EditorView | null>(null)
   const working = useRef(false)
   const engine = profile?.target.engine
@@ -100,6 +119,7 @@ export function App() {
 
   async function loadTables() {
     setTables(await api.listTables())
+    setLoaded(true)
     // Para autocompletar; si tarda o falla, el editor sigue sirviendo.
     api.listColumns(null).then(setColumns).catch(() => setColumns([]))
   }
@@ -111,7 +131,10 @@ export function App() {
     setProfile(next as api.Profile)
     setReadOnly(next.read_only)
     setError('')
+    setLoaded(false)
     await attempt(async () => { await loadTables(); await updateTx() })
+    // Al conectar, lo siguiente casi siempre es escribir.
+    view.current?.focus()
   }
 
   function closeTabs() {
@@ -125,6 +148,7 @@ export function App() {
   const disconnect = () =>
     attempt(async () => {
       setProfile(null)
+      setLoaded(false)
       setTables([])
       setColumns([])
       closeTabs()
@@ -138,8 +162,16 @@ export function App() {
   const pending = tx.state !== 'none' || dirty.length > 0
   const guard = (action: () => void) => (pending ? setLeaving(() => action) : action())
 
+  /** Lo seleccionado o, si no hay selección, todo el editor. */
+  function chosenSql() {
+    const state = view.current?.state
+    const range = state?.selection.main
+    return range && !range.empty ? state.sliceDoc(range.from, range.to) : code
+  }
+
   const run = () =>
     attempt(async () => {
+      const code = chosenSql()
       if (!engine || !code.trim()) return
       let start = performance.now()
       try {
@@ -153,6 +185,7 @@ export function App() {
         if (answer.status === 'done') {
           setResult(answer)
           setPlan(null)
+          setShowPlan(false)
           setRan(code)
         }
       } catch (e) {
@@ -167,9 +200,7 @@ export function App() {
 
   const explain = (actual: boolean) =>
     attempt(async () => {
-      const state = view.current?.state
-      const range = state?.selection.main
-      const sql = range && !range.empty ? state.sliceDoc(range.from, range.to) : code
+      const sql = chosenSql()
       try {
         let answer = await api.explain(sql, actual, null)
         if (answer.status === 'needs-confirmation') {
@@ -177,7 +208,10 @@ export function App() {
           if (!confirmation) return
           answer = await api.explain(sql, actual, confirmation)
         }
-        if (answer.status === 'done') setPlan(answer)
+        if (answer.status === 'done') {
+          setPlan(answer)
+          setShowPlan(true)
+        }
       } catch (e) {
         setPlan(null)
         throw e
@@ -218,6 +252,7 @@ export function App() {
       setProfile({ ...profile!, target: { ...profile!.target, database: name } as api.Target })
       closeTabs()
       setResult(null)
+      setLoaded(false)
       await loadTables()
       await updateTx()
     }))
@@ -236,9 +271,34 @@ export function App() {
     }
   }
 
+  /** Inserta en el cursor, deja lo insertado seleccionado y lo muestra. */
   function addText(text: string) {
     setTab(QUERY)
-    setCode((current) => (current.trim() ? `${current.trimEnd()}\n\n${text}` : text))
+    const editorView = view.current
+    if (!editorView) return setCode((current) => (current.trim() ? `${current.trimEnd()}\n\n${text}` : text))
+    const { from, to } = editorView.state.selection.main
+    const doc = editorView.state.doc
+    // En medio de una línea con texto, lo nuevo va en su propio párrafo.
+    const before = from > 0 && doc.sliceString(from - 1, from) !== '\n' ? '\n\n' : ''
+    const insert = before + text
+    editorView.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + before.length, head: from + insert.length },
+      scrollIntoView: true,
+    })
+    setTimeout(() => editorView.focus())
+  }
+
+  function closeTab(id: string) {
+    if (id === ADMIN) return setAdmin(false), setTab(QUERY)
+    const close = () => {
+      if (id === STRUCTURE) setStructure(null)
+      setOpen((all) => all.filter((x) => tabId(x) !== id))
+      setDirty((all) => all.filter((x) => x !== id))
+      setTab(QUERY)
+    }
+    if (dirty.includes(id)) setLeaving(() => close)
+    else close()
   }
 
   function openTable(table: api.Table) {
@@ -247,12 +307,18 @@ export function App() {
   }
 
   // Los atajos se registran una sola vez y siempre llaman a la versión actual.
-  const latest = useRef({ run, formatCode, guard, cancel, busy })
-  latest.current = { run, formatCode, guard, cancel, busy }
+  const latest = useRef({ run, formatCode, guard, cancel, busy, tab, closeTab })
+  latest.current = { run, formatCode, guard, cancel, busy, tab, closeTab }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && latest.current.busy && !document.querySelector('dialog[open]')) void latest.current.cancel()
+      // Esc también cierra el autocompletado: en ese caso no cancela la consulta.
+      if (e.key === 'Escape' && latest.current.busy && !document.querySelector('dialog[open], .cm-tooltip-autocomplete')) void latest.current.cancel()
+      // Ctrl+W cierra la pestaña; la de consulta se queda.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w' && latest.current.tab !== QUERY && !document.querySelector('dialog[open]')) {
+        e.preventDefault()
+        latest.current.closeTab(latest.current.tab)
+      }
     }
     addEventListener('keydown', onKey)
     const closing = getCurrentWindow().onCloseRequested((e) => {
@@ -264,6 +330,20 @@ export function App() {
       void closing.then((stop) => stop())
     }
   }, [])
+
+  // Cancelar y el contador aparecen solo si la acción tarda: así un doble clic no cancela lo recién lanzado.
+  // Mientras Balam espera tu confirmación, la que espera eres tú: no corre el contador.
+  const waiting = busy && !asked
+  useEffect(() => {
+    if (!waiting) return setSlow(null)
+    const started = performance.now()
+    const shown = setTimeout(() => setSlow(0), SLOW_MS)
+    const ticking = setInterval(() => setSlow(Math.floor((performance.now() - started) / 1000)), 1000)
+    return () => { clearTimeout(shown); clearInterval(ticking) }
+  }, [waiting])
+
+  useEffect(() => store('balam.sidebar', sidebar), [sidebar])
+  useEffect(() => store('balam.editor', editor), [editor])
 
   // El contador de la transacción abierta avanza solo.
   useEffect(() => {
@@ -279,6 +359,7 @@ export function App() {
     const names = Object.keys(schema)
     return [
       EditorView.contentAttributes.of({ 'aria-label': 'Editor SQL' }),
+      EditorView.updateListener.of((u) => { if (u.selectionSet) setSelected(!u.state.selection.main.empty) }),
       Prec.highest(keymap.of([
         { key: 'Mod-Enter', run: () => (void latest.current.run(), true) },
         { key: 'Shift-Alt-f', run: () => (latest.current.formatCode(), true) },
@@ -311,21 +392,25 @@ export function App() {
         {readOnly && (
           <button onClick={() => setUnlocking(true)} disabled={busy} title="Permitir escrituras en esta sesión"><Icon name="read-only" />Solo lectura</button>
         )}
-        <SettingsButton />
         <button onClick={() => guard(() => void disconnect())} disabled={busy}><Icon name="disconnect" />Desconectar</button>
-        {busy && !asked ? (
-          <button className="danger" onClick={cancel}><Icon name="cancel" />Cancelar <kbd>Esc</kbd></button>
-        ) : (
-          <button className="primary" onClick={run} disabled={busy || !code.trim() || tab !== QUERY}>
-            <Icon name="run" />Ejecutar <kbd>{RUN_KEY}</kbd>
-          </button>
-        )}
+        <SettingsButton />
+        {/* Ejecutar queda aparte de Desconectar, y solo donde tiene sentido. */}
+        <span className="run-slot">
+          {slow !== null && !asked ? (
+            <button className="danger" onClick={cancel}><Icon name="cancel" />Cancelar <kbd>Esc</kbd></button>
+          ) : tab === QUERY && (
+            <button className="primary" onClick={run} disabled={busy || !code.trim()} title={selected ? 'Ejecuta solo lo seleccionado' : 'Ejecuta todo el editor'}>
+              <Icon name="run" />{selected ? 'Ejecutar selección' : 'Ejecutar'} <kbd>{RUN_KEY}</kbd>
+            </button>
+          )}
+        </span>
       </header>
 
       <Explorer
         engine={profile.target.engine}
         database={api.databaseName(profile.target)}
         tables={tables}
+        loading={!loaded}
         busy={busy}
         onRefresh={() => attempt(loadTables)}
         onDatabase={switchDatabase}
@@ -353,6 +438,8 @@ export function App() {
           panelId="work-panel"
           active={tab}
           onSelect={setTab}
+          onClose={closeTab}
+          closable={(id) => id !== QUERY}
           tabs={[{ id: QUERY, label: 'Consulta' }, ...(structure ? [{ id: STRUCTURE, label: dirty.includes(STRUCTURE) ? 'Estructura •' : 'Estructura' }] : []), ...(admin ? [{ id: ADMIN, label: 'Administración' }] : []), ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
         />
         {tab !== QUERY && error && <pre className="error" role="alert">{error}</pre>}
@@ -401,8 +488,18 @@ export function App() {
             />
             <section className="results" aria-label="Resultados" aria-busy={busy} tabIndex={0}>
               {error && <pre className="error" role="alert">{error}</pre>}
-              {plan ? <PlanView plan={plan} /> : result && <Results result={result} />}
-              {!result && !plan && !error && <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd></p>}
+              {plan && result && (
+                <div className="grid-bar switch" role="group" aria-label="Qué mostrar">
+                  <button aria-pressed={!showPlan} onClick={() => setShowPlan(false)}>Resultados</button>
+                  <button aria-pressed={showPlan} onClick={() => setShowPlan(true)}>Plan</button>
+                </div>
+              )}
+              {plan && (showPlan || !result) ? <PlanView plan={plan} /> : result && <Results result={result} />}
+              {!result && !plan && !error && (
+                slow !== null
+                  ? <p className="empty">Ejecutando…</p>
+                  : <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd>; con texto seleccionado, se ejecuta solo eso.</p>
+              )}
             </section>
           </div>
           {structure && (
@@ -417,15 +514,7 @@ export function App() {
               onDirty={(d) => setDirty((all) => [...all.filter((x) => x !== STRUCTURE), ...(d ? [STRUCTURE] : [])])}
               onApplied={async () => { await loadTables(); await updateTx() }}
               onToast={(text) => setToast({ kind: 'success', text })}
-              onClose={() => {
-                const close = () => {
-                  setStructure(null)
-                  setDirty((all) => all.filter((x) => x !== STRUCTURE))
-                  setTab(QUERY)
-                }
-                if (dirty.includes(STRUCTURE)) setLeaving(() => close)
-                else close()
-              }}
+              onClose={() => closeTab(STRUCTURE)}
             />
           )}
           {admin && (
@@ -440,7 +529,7 @@ export function App() {
               onChanged={async () => { await loadTables(); await updateTx() }}
               onText={addText}
               onToast={(text) => setToast({ kind: 'success', text })}
-              onClose={() => { setAdmin(false); setTab(QUERY) }}
+              onClose={() => closeTab(ADMIN)}
             />
           )}
           {open.map((t) => {
@@ -457,15 +546,7 @@ export function App() {
                 onChanged={updateTx}
                 onExport={setExporting}
                 onStructure={() => openStructure(t)}
-                onClose={() => {
-                  const close = () => {
-                    setOpen((all) => all.filter((x) => tabId(x) !== id))
-                    setDirty((all) => all.filter((x) => x !== id))
-                    setTab(QUERY)
-                  }
-                  if (dirty.includes(id)) setLeaving(() => close)
-                  else close()
-                }}
+                onClose={() => closeTab(id)}
               />
             )
           })}
@@ -474,7 +555,7 @@ export function App() {
 
       <footer className="status" role="status">
         {busy ? (
-          'Trabajando…'
+          slow ? <span>Trabajando · {slow} s · <kbd>Esc</kbd> cancela</span> : 'Trabajando…'
         ) : error ? (
           <span className="failed">Error</span>
         ) : result && tab === QUERY ? (
@@ -484,7 +565,7 @@ export function App() {
                 ? api.describeSize(result.rows.length, 'fila', 'filas')
                 : api.describeSize(result.rows_affected, 'fila afectada', 'filas afectadas')}
             </span>
-            {result.truncated && <span className="warn">Hay más filas; se muestran las primeras</span>}
+            {result.truncated && <span className="warn">Hay más filas; se muestran las primeras {result.rows.length.toLocaleString('es-MX')}</span>}
             <span>{Math.round(elapsed).toLocaleString('es-MX')} ms</span>
           </>
         ) : (

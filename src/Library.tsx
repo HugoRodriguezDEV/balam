@@ -16,6 +16,7 @@ function HistoryBody({ profile, onClose, onPick }: Shared) {
   const [search, setSearch] = useState('')
   const [data, setData] = useState<{ entries: api.Entry[]; days: number } | null>(null)
   const [error, setError] = useState('')
+  const [wiping, setWiping] = useState(false)
   const load = () => api.getHistory(environment, search).then(setData).catch((e) => setError(String(e)))
   useEffect(() => void load(), [environment, search])
   const change = (action: Promise<void>) => action.then(load).catch((e) => setError(String(e)))
@@ -45,9 +46,22 @@ function HistoryBody({ profile, onClose, onPick }: Shared) {
           </li>
         ))}
       </ul>
+      {data === null && !error && <p className="empty">Cargando…</p>}
       {data?.entries.length === 0 && <p className="empty">No hay consultas.</p>}
       <p className="hint">Se guarda solo en esta computadora. No incluye filas ni sentencias que fijan contraseñas.</p>
+      {wiping ? (
+        // Borrar en masa no se deshace: se confirma aquí mismo, sin abrir otro diálogo encima.
+        <p className="notice warning wipe" role="alert">
+          <Icon name="warning" />
+          <span>Se borrarán {data?.entries.length ?? 0} consultas{environment ? ` de ${ENVIRONMENTS[environment].toLowerCase()}` : ''}. No se puede deshacer.</span>
+          <button data-initial-focus onClick={() => setWiping(false)}>Cancelar</button>
+          <button className="danger" onClick={() => { setWiping(false); void change(api.forgetHistory(null, environment)) }}>Borrar</button>
+        </p>
+      ) : null}
       <footer>
+        <button className="danger-quiet" onClick={() => setWiping(true)} disabled={!data?.entries.length || wiping}>
+          <Icon name="delete" />Borrar {environment ? ENVIRONMENTS[environment].toLowerCase() : 'todo'}…
+        </button>
         {data && (
           <label className="inline">Conservar
             <select value={data.days} onChange={(e) => change(api.setHistoryDays(Number(e.target.value)))}>
@@ -55,9 +69,6 @@ function HistoryBody({ profile, onClose, onPick }: Shared) {
             </select>
           </label>
         )}
-        <button onClick={() => change(api.forgetHistory(null, environment))} disabled={!data?.entries.length}>
-          Borrar {environment ? ENVIRONMENTS[environment].toLowerCase() : 'todo'}
-        </button>
         <button onClick={onClose}>Cerrar</button>
       </footer>
     </div>

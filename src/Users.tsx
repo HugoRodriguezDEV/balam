@@ -132,7 +132,7 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
                 const r = found?.list.find((p) => label(p) === m)
                 return (
                   <li key={m}><p className="buttons"><strong>{m}</strong>
-                    {r && <button className="danger" disabled={busy || readOnly} onClick={() => change({ type: 'member', who, role: r, grant: false }, `Quitar ${m} a ${label(who)}`, 'Rol quitado.')}>Quitar</button>}
+                    {r && <button className="danger-quiet" disabled={busy || readOnly} onClick={() => change({ type: 'member', who, role: r, grant: false }, `Quitar ${m} a ${label(who)}`, 'Rol quitado.')}>Quitar</button>}
                   </p></li>
                 )
               })}
@@ -160,7 +160,7 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
             <p className="hint">Verás el SQL exacto antes de aplicarlo. Quitar la escritura conserva la lectura.{engine === 'postgres' && ' En un esquema o una base alcanza a las tablas que existen hoy, no a las que se creen después.'}</p>
             <p className="buttons">
               <button className="primary" disabled={busy || readOnly}>Revisar y dar</button>
-              <button type="button" className="danger" disabled={busy || readOnly} onClick={() => grant(false)}>Revisar y quitar</button>
+              <button type="button" className="danger-quiet" disabled={busy || readOnly} onClick={() => grant(false)}>Revisar y quitar</button>
             </p>
           </form>
           <section>
@@ -182,7 +182,7 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
               {!who.role && <label>Contraseña nueva<input type="password" required value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" /></label>}
               <p className="buttons">
                 {!who.role && <button disabled={busy || readOnly}>Cambiar contraseña</button>}
-                <button type="button" className="danger" disabled={busy || readOnly} onClick={() => change({ type: 'drop', who }, `Eliminar ${label(who)}`, 'Eliminado.')}><Icon name="delete" />Eliminar</button>
+                <button type="button" className="danger-quiet push-right" disabled={busy || readOnly} onClick={() => change({ type: 'drop', who }, `Eliminar ${label(who)}`, 'Eliminado.')}><Icon name="delete" />Eliminar</button>
               </p>
               {engine === 'mssql' && !who.role && <p className="hint">Elimina el usuario de esta base. Su inicio de sesión en el servidor se queda.</p>}
             </form>

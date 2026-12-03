@@ -77,8 +77,10 @@ export function Diagram({ tables, positions, selected, editable, ref, onMove, on
   // React registra `wheel` como pasivo, y aquí hay que impedir el desplazamiento.
   useEffect(() => {
     const element = svg.current!
+    // Como en otros lienzos: la rueda desplaza y con Ctrl acerca. El pellizco del panel táctil llega con Ctrl.
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      if (!e.ctrlKey && !e.metaKey) return setView((v) => ({ ...v, x: v.x - (e.shiftKey ? e.deltaY : e.deltaX), y: v.y - (e.shiftKey ? 0 : e.deltaY) }))
       const box = element.getBoundingClientRect()
       zoomBy(Math.exp(-e.deltaY / 500), { x: e.clientX - box.left, y: e.clientY - box.top })
     }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { confirmed, type AdminProps } from './Admin'
 import * as api from './api'
 import { Icon } from './design/Icon'
+import { SureButton } from './design/SureButton'
 import { DEFAULT_FORMAT, FormatFields, SeparatorField } from './ExportDialog'
 
 const tableId = (t: api.TableRef) => `${t.schema}.${t.name}`
@@ -144,9 +145,20 @@ function Automatic({ profile, busy, attempt, onToast }: AdminProps) {
       </p>
       <p className="hint">Respalda la base completa {api.databaseName(profile.target)} aunque Balam esté cerrado, si tu sesión está iniciada y el llavero abierto. Necesita la contraseña guardada en el perfil. El respaldo más nuevo nunca se borra.</p>
       <p className="buttons">
-        <button className="primary" disabled={busy || !dir}><Icon name="schedule" />{status ? 'Guardar cambios' : 'Programar'}</button>
+        <button disabled={busy || !dir}><Icon name="schedule" />{status ? 'Guardar cambios' : 'Programar'}</button>
         {status && <button type="button" disabled={busy} onClick={() => attempt(async () => { try { onToast(`Respaldo correcto: ${await api.runAutoBackup(profile.id)}`) } finally { await load() } })}>Correr ahora</button>}
-        {status && <button type="button" className="danger" disabled={busy} onClick={() => attempt(async () => { await api.stopAutoBackup(profile.id); onToast('Ya no se respaldará solo. Los archivos hechos se quedan.'); await load() })}>Dejar de respaldar</button>}
+        {status && (
+          <SureButton
+            className="danger-quiet push-right"
+            disabled={busy}
+            title="Dejar de respaldar solo"
+            text="Se quita el respaldo diario del programador del sistema. Los archivos que ya se hicieron se quedan."
+            action="Dejar de respaldar"
+            onConfirm={() => attempt(async () => { await api.stopAutoBackup(profile.id); onToast('Ya no se respaldará solo. Los archivos hechos se quedan.'); await load() })}
+          >
+            Dejar de respaldar
+          </SureButton>
+        )}
       </p>
     </form>
     </section>
@@ -164,7 +176,7 @@ function ServerBackup({ profile, busy, readOnly, attempt, ask, onToast }: AdminP
       <p className="notice warning"><Icon name="warning" /><span>SQL Server guarda la copia en <strong>su</strong> disco, no en esta computadora.</span></p>
       <label>Nombre del archivo<input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} /></label>
       <p className="buttons">
-        <button className="primary" disabled={busy || readOnly || !name} onClick={() => attempt(async () => {
+        <button disabled={busy || readOnly || !name} onClick={() => attempt(async () => {
           const made = await api.backupOnServer(name)
           setPath(made)
           onToast(`Respaldo comprobado: ${made}`)
@@ -282,6 +294,7 @@ function Import({ busy, readOnly, tables, attempt, ask, onChanged, onText, onToa
       {file?.source.format === 'csv' && (
         <SeparatorField value={file.source.separator} onChange={(separator) => void attempt(() => read(file.path, { format: 'csv', separator }))} />
       )}
+      {file && !preview && <p className="empty">Leyendo archivo…</p>}
       {preview && (
         <>
           <label>Tabla de destino
@@ -320,7 +333,9 @@ function Import({ busy, readOnly, tables, attempt, ask, onChanged, onText, onToa
             Omitir las filas rechazadas y guardar el resto. Sin marcar, es todo o nada.
           </label>
           <p className="buttons">
-            <button className="primary" disabled={busy || readOnly || !target || !used.length || repeated} onClick={run}><Icon name="import" />Importar</button>
+            <button disabled={busy || readOnly || !target || !used.length || repeated} onClick={run}><Icon name="import" />Importar</button>
+            {/* Un botón desactivado dice qué falta. */}
+            {!target ? <span className="hint">Elige la tabla de destino.</span> : !used.length ? <span className="hint">Asigna al menos una columna.</span> : readOnly ? <span className="hint">La sesión es de solo lectura.</span> : null}
           </p>
         </>
       )}

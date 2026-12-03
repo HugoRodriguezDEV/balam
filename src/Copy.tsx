@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { confirmed, type SectionProps } from './Admin'
 import * as api from './api'
 import { EnvBadge } from './design/EnvBadge'
@@ -18,8 +18,17 @@ export function Copy(props: SectionProps) {
   const production = profile.environment === 'production'
   const real = other?.tables.filter((t) => !t.view) ?? []
 
-  const set = (table: number, column: number, action: api.CopyAction) =>
+  // Tus decisiones por columna sobreviven a cambiar las tablas elegidas y volver a revisar.
+  const decided = useRef<Record<string, api.CopyAction>>({})
+  const key = (t: api.TablePlan, column: string) => `${t.to.schema}.${t.to.name}.${column}`
+  const set = (table: number, column: number, action: api.CopyAction) => {
+    decided.current[key(plan![table], plan![table].columns[column].name)] = action
     setPlan(plan!.map((t, i) => (i === table ? { ...t, columns: t.columns.map((c, j) => (j === column ? { ...c, action } : c)) } : t)))
+  }
+  const review = async () => {
+    const fresh = await api.planCopy(real.filter((t) => chosen.includes(tableId(t))).map(({ schema, name }) => ({ schema, name })))
+    setPlan(fresh.map((t) => ({ ...t, columns: t.columns.map((c) => ({ ...c, action: decided.current[key(t, c.name)] ?? c.action })) })))
+  }
   const stuck = plan?.flatMap((t) => t.columns.filter((c) => c.action === 'exclude' && c.required).map((c) => `${t.to.name}.${c.name}`)) ?? []
   const raw = plan?.flatMap((t) => t.columns.filter((c) => c.personal && c.action === 'copy').map((c) => `${t.to.name}.${c.name}`)) ?? []
 
@@ -38,7 +47,7 @@ export function Copy(props: SectionProps) {
       <div className="route">
         <section>
           <h3>Origen</h3>
-          <OtherConnection {...props} label="Traer datos de" setOther={(o) => { setPlan(null); setChosen([]); props.setOther(o) }} />
+          <OtherConnection {...props} label="Traer datos de" setOther={(o) => { setPlan(null); setChosen([]); decided.current = {}; props.setOther(o) }} />
         </section>
         <section>
           <h3>Destino</h3>
@@ -65,7 +74,7 @@ export function Copy(props: SectionProps) {
             ))}
           </div>
           <p className="buttons">
-            <button disabled={busy || !chosen.length} onClick={() => attempt(async () => setPlan(await api.planCopy(real.filter((t) => chosen.includes(tableId(t))).map(({ schema, name }) => ({ schema, name })))))}>
+            <button disabled={busy || !chosen.length} onClick={() => attempt(review)}>
               <Icon name="search" />Revisar columnas
             </button>
           </p>

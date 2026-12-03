@@ -32,6 +32,10 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
   const [memory, setMemory] = useState<api.Memory | null>(null)
   const [error, setError] = useState('')
   const [paused, setPaused] = useState(false)
+  // Hora de la última lectura buena; `null` mientras no llega la primera.
+  const [updated, setUpdated] = useState<Date | null>(null)
+  // Con el puntero o el foco en la lista no se redibuja: los botones no se mueven bajo el cursor.
+  const [holding, setHolding] = useState(false)
   const [stopping, setStopping] = useState<{ seen: api.Activity; how: 'query' | 'connection' } | null>(null)
   const loading = useRef(false)
 
@@ -47,6 +51,7 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
       }
       setMemory(await api.getMemory())
       setError('')
+      setUpdated(new Date())
     } catch (e) {
       setError(String(e))
     } finally {
@@ -55,11 +60,11 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
   }, [engine])
 
   useEffect(() => {
-    if (paused || hidden || stopping) return
+    if (paused || hidden || stopping || holding) return
     void load()
     const timer = setInterval(() => void load(), EVERY)
     return () => clearInterval(timer)
-  }, [load, paused, hidden, stopping])
+  }, [load, paused, hidden, stopping, holding])
 
   const stop = (typed: string) => {
     const { seen, how } = stopping!
@@ -73,7 +78,7 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
   const actions = (s: api.Activity) => (
     <span className="buttons">
       {engine !== 'mssql' && <button disabled={readOnly} onClick={() => setStopping({ seen: s, how: 'query' })}>Detener consulta</button>}
-      <button disabled={readOnly} onClick={() => setStopping({ seen: s, how: 'connection' })}>Cerrar conexión</button>
+      <button className="danger-quiet" disabled={readOnly} title="Revierte su transacción abierta" onClick={() => setStopping({ seen: s, how: 'connection' })}>Cerrar conexión</button>
     </span>
   )
 
@@ -82,7 +87,11 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
       <p className="buttons">
         <button aria-pressed={paused} onClick={() => setPaused(!paused)}>{paused ? 'Reanudar' : 'Pausar'}</button>
         <button onClick={() => void load()}><Icon name="refresh" />Actualizar</button>
-        <span className="hint" role="status">{paused ? 'En pausa.' : 'Se actualiza cada 5 segundos.'}</span>
+        <span className="hint" role="status">
+          {paused ? 'En pausa.' : holding ? 'En pausa mientras usas la lista.' : 'Se actualiza cada 5 segundos.'}
+          {updated && ` Última lectura: ${updated.toLocaleTimeString('es-MX')}.`}
+          {error && updated && ' Lo de abajo puede estar desactualizado.'}
+        </span>
       </p>
       {error && <pre className="error" role="alert">{error}</pre>}
       {notes.map((n) => <p key={n} className="notice warning"><Icon name="warning" /><span>{n}</span></p>)}
@@ -91,7 +100,7 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
       {engine !== 'sqlite' && (
         <section>
           <h3>Bloqueos</h3>
-          {waits.length === 0 ? <p className="hint">Nadie está esperando a nadie.</p> : (
+          {!updated ? <p className="empty">Cargando…</p> : waits.length === 0 ? <p className="hint">Nadie está esperando a nadie.</p> : (
             <ul className="lock-tree" aria-label="Quién bloquea a quién">
               {waits.map(({ depth, session: s }) => (
                 <li key={s.id} aria-level={depth + 1} style={{ marginLeft: depth * 24 }}>
@@ -111,8 +120,14 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
 
       {engine !== 'sqlite' && (
         <section>
-          <h3>Conexiones ({sessions.length})</h3>
-          <div className="scroll tall">
+          <h3>Conexiones{updated && ` (${sessions.length})`}</h3>
+          <div
+            className={error && updated ? 'scroll tall stale' : 'scroll tall'}
+            onPointerEnter={() => setHolding(true)}
+            onPointerLeave={() => setHolding(false)}
+            onFocus={() => setHolding(true)}
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setHolding(false) }}
+          >
             <table className="admin-table">
               <thead><tr><th scope="col">Id</th><th scope="col">Usuario</th><th scope="col">Origen</th><th scope="col">Base</th><th scope="col">Estado</th><th scope="col">Duración</th><th scope="col">Espera</th><th scope="col">Consulta</th><th scope="col">Detener</th></tr></thead>
               <tbody>

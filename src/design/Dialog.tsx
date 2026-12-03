@@ -37,6 +37,12 @@ type ConfirmProps = {
   onCancel: () => void
 }
 
+/** El botón dice lo que hace: «Eliminar la llave x» se confirma con «Eliminar», no con «Ejecutar». */
+export function verb(title: string | undefined) {
+  const first = title?.trim().split(/\s+/)[0] ?? ''
+  return /^[A-ZÁÉÍÓÚ][a-záéíóúñ]+r$/.test(first) ? first : 'Ejecutar'
+}
+
 export function ConfirmDialog(props: ConfirmProps) {
   return (
     <Dialog open={props.open} title={props.title} onClose={props.onCancel}>
