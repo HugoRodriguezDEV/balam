@@ -301,6 +301,12 @@ export const changeJob = (change: JobChange, confirmation: Confirmation | null) 
 export const edgeStatus = () => invoke<EdgeStatus>('edge_status')
 export const edgeResponses = () => invoke<EdgeResponse[]>('edge_responses')
 export const scheduleCall = (call: EdgeCall, confirmation: Confirmation | null) => invoke<{ status: 'done' } | Question>('schedule_call', { call, confirmation })
+export type AutoPlan = { profile: string; dir: string; hour: number; minute: number; keep: { keep: 'count' | 'days'; n: number }; tools: string | null }
+export type AutoStatus = { plan: AutoPlan; last: { at: number; ok: boolean; message: string } | null; problem: string | null }
+export const autoBackups = () => invoke<AutoStatus[]>('auto_backups')
+export const saveAutoBackup = (plan: AutoPlan) => invoke<void>('save_auto_backup', { plan })
+export const stopAutoBackup = (id: string) => invoke<void>('stop_auto_backup', { id })
+export const runAutoBackup = (id: string) => invoke<string>('run_auto_backup', { id })
 export type Principal = { name: string; host: string | null; role: boolean; admin: boolean; member_of: string[]; mine: boolean; system: boolean }
 export type Access = { object: string; privilege: string; origin: string; denied: boolean }
 export type Scope = { on: 'database' } | { on: 'schema'; schema: string } | { on: 'table'; table: { schema: string; name: string } }

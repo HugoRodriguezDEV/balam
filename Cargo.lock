@@ -348,6 +348,7 @@ name = "balam"
 version = "0.1.0"
 dependencies = [
  "balam-core",
+ "dirs",
  "serde",
  "tauri",
  "tauri-build",

@@ -102,10 +102,11 @@ Llevar cambios de local a producción, respaldar, investigar un bloqueo o dar pe
 - [x] Si falta `pg_cron` o `pg_net`, explica qué activar; no lo instala por su cuenta.
 
 **4.4b Respaldos automáticos**
-- [ ] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.
-- [ ] La app lo registra en el programador del sistema, así que corre con Balam cerrado.
-- [ ] Retención por cantidad o días; nunca borra el último respaldo correcto.
-- [ ] Un fallo se ve al abrir Balam y como notificación, si el sistema lo permite.
+- [x] `balam backup --profile <nombre>` corre sin interfaz y devuelve un código de error correcto.
+- [x] La app lo registra en el programador del sistema, así que corre con Balam cerrado.
+- [x] Retención por cantidad o días; nunca borra el último respaldo correcto.
+- [x] Un fallo se ve al abrir Balam y como notificación, si el sistema lo permite.
+- Límites: SQL Server no entra, porque guarda sus copias en el servidor; para eso está SQL Server Agent (4.4a). La notificación existe en Linux y macOS; en Windows el fallo se ve al abrir Balam.
 
 **4.5 Usuarios y permisos**
 - [x] Crear, modificar y eliminar usuarios y roles; asignar roles.

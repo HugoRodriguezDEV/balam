@@ -29,6 +29,7 @@
 - **Copia datos entre entornos** del mismo motor. De producción hacia afuera, enmascara u omite por omisión las columnas que parecen personales, y lista todas antes de copiar.
 - **Compara y migra** estructura o datos entre dos bases del mismo motor. Eliges cada diferencia, ves el script y lo guardas o lo aplicas; lo destructivo viene sin marcar y un posible renombrado se pregunta. No compara permisos. Los datos se comparan por llave, con resúmenes que calcula cada servidor (en SQLite, Balam).
 - **Tareas en el servidor** con `pg_cron`, eventos de MySQL y SQL Server Agent: próximas ejecuciones, historial, pausar y eliminar. Corren con Balam cerrado.
+- **Respaldo diario automático** con el programador del sistema (systemd, launchd o Task Scheduler), o a mano con `balam backup --profile <nombre>`. Guarda los últimos por cantidad o días, nunca borra el más nuevo, y un fallo se ve al abrir Balam. Solo se ha probado en Linux.
 - **Usuarios y permisos** en PostgreSQL, MySQL/MariaDB y SQL Server: crear usuarios y roles, dar y quitar lectura, escritura o administración viendo el SQL, y ver qué puede hacer cada quien y de dónde le viene. Quitarte permisos a ti mismo exige escribir tu nombre.
 - **Llama Edge Functions de Supabase con horario** usando `pg_cron` y `pg_net`; la llave va a Vault y no aparece en la vista previa.
 - **Actividad del servidor**: conexiones, quién bloquea a quién y memoria, con lo que cada motor informa. Detener otra sesión siempre se confirma y comprueba que siga siendo la misma. SQL Server solo permite cerrar la conexión.

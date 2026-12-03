@@ -49,6 +49,7 @@ export function Profiles({ onConnected }: Props) {
   const [teamOpen, setTeamOpen] = useState(false)
   const [team, setTeam] = useState<api.Team | null>(null)
   const [licenses, setLicenses] = useState(false)
+  const [failed, setFailed] = useState<api.AutoStatus[]>([])
 
   const fail = (e: unknown) => setNotice({ kind: 'error', text: String(e) })
   const reloadTeam = () => api.getTeam().then(setTeam).catch(fail)
@@ -57,6 +58,8 @@ export function Profiles({ onConnected }: Props) {
   useEffect(() => {
     void reload()
     void reloadTeam()
+    // Un respaldo que falló de noche se ve al abrir Balam.
+    api.autoBackups().then((all) => setFailed(all.filter((s) => s.problem))).catch(fail)
     // Al volver a la ventana se revisa si el archivo del equipo cambió.
     addEventListener('focus', reloadTeam)
     return () => removeEventListener('focus', reloadTeam)
@@ -119,6 +122,9 @@ export function Profiles({ onConnected }: Props) {
           <input type="search" aria-label="Buscar conexión" placeholder="Buscar conexión" value={search} onChange={(e) => setSearch(e.target.value)} />
           <button className="square" onClick={() => select(blank())} aria-label="Nueva conexión" title="Nueva conexión"><Icon name="add" /></button>
         </div>
+        {failed.map((s) => (
+          <p key={s.plan.profile} role="alert" className="notice warning"><Icon name="warning" /><span>Respaldo automático de <strong>{profiles.find((p) => p.id === s.plan.profile)?.name ?? s.plan.profile}</strong>: {s.problem}</span></p>
+        ))}
         <div className="tree">
           {(Object.keys(ENVIRONMENTS) as Environment[]).map((env) => {
             const items = matches.filter((p) => p.environment === env)
