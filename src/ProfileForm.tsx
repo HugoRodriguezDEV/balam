@@ -201,7 +201,9 @@ function MongoUri({ onParsed }: { onParsed: (target: api.Server & { cluster: api
   return (
     <>
       <div className="file">
-        <label>Pegar una URI (opcional)<input type="password" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="mongodb:// o mongodb+srv://" spellCheck={false} autoComplete="off" /></label>
+        <label>Pegar una URI (opcional)<input type="password" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="mongodb:// o mongodb+srv://" spellCheck={false} autoComplete="off"
+          // Enter aquí llena el formulario; no lo envía.
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (uri.trim()) void fill() } }} /></label>
         <button type="button" disabled={!uri.trim()} onClick={fill}>Llenar</button>
       </div>
       {note && <p className={note.error ? 'notice error' : 'hint'} role="status">{note.text}</p>}

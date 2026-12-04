@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { confirmed, type SectionProps } from './Admin'
 import * as api from './api'
 import { EnvBadge } from './design/EnvBadge'
@@ -18,6 +18,12 @@ export function Compare(props: SectionProps) {
   const [allowed, setAllowed] = useState<{ table: api.TableRef; column: string }[]>([])
   const [rows, setRows] = useState<number[][]>([])
   const [pair, setPair] = useState<{ table: number; row: number; cells: api.CellPair[] } | null>(null)
+  // El detalle queda debajo de la tabla: se lleva a la vista y recibe el foco.
+  const detail = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    detail.current?.scrollIntoView({ block: 'nearest' })
+    detail.current?.focus({ preventScroll: true })
+  }, [pair])
   const [plan, setPlan] = useState<api.SchemaPlan | null>(null)
   const [failed, setFailed] = useState<{ error: string; applied: string[] } | null>(null)
 
@@ -208,14 +214,14 @@ export function Compare(props: SectionProps) {
                         <td><input type="checkbox" aria-label={`Aplicar ${r.key.join(', ')}`} checked={rows[i].includes(n)} onChange={(e) => toggleRows(i, [n], e.target.checked)} /></td>
                         <td>{r.key.join(', ')}</td>
                         <td>{KINDS[r.kind]}</td>
-                        <td><button disabled={busy} onClick={() => attempt(async () => setPair({ table: i, row: n, cells: await api.rowPair(i, n) }))}>Ver</button></td>
+                        <td><button disabled={busy} aria-label={`Ver la fila ${r.key.join(', ')}`} onClick={() => attempt(async () => setPair({ table: i, row: n, cells: await api.rowPair(i, n) }))}>Ver</button></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               {pair?.table === i && (
-                <div className="scroll" tabIndex={0}>
+                <div className="scroll" tabIndex={0} ref={detail}>
                   <table className="admin-table">
                     <caption>Fila {d.rows[pair.row].key.join(', ')}</caption>
                     <thead><tr><th scope="col">Columna</th><th scope="col">Origen</th><th scope="col">Destino</th><th scope="col">Igual</th></tr></thead>

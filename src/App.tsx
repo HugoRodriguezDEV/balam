@@ -6,7 +6,7 @@ import CodeMirror from '@uiw/react-codemirror'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Admin } from './Admin'
 import * as api from './api'
-import { ConfirmDialog, Dialog } from './design/Dialog'
+import { ConfirmDialog, Dialog, verb } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { Tabs } from './design/Tabs'
@@ -79,6 +79,8 @@ export function App() {
   const [elapsed, setElapsed] = useState(0)
   const [tx, setTx] = useState(NO_TX)
   const [error, setError] = useState('')
+  // El error se queda en la pestaña donde ocurrió: no aparece al abrir otra.
+  const [errorTab, setErrorTab] = useState(QUERY)
   const [busy, setBusy] = useState(false)
   // Segundos de la acción en curso; `null` mientras sea rápida.
   const [slow, setSlow] = useState<number | null>(null)
@@ -95,6 +97,12 @@ export function App() {
   const engine = profile?.target.engine
   const closeToast = useCallback(() => setToast(null), [])
 
+  function fail(e: unknown) {
+    setError(String(e))
+    setErrorTab(tab)
+  }
+  const shownError = errorTab === tab ? error : ''
+
   async function attempt(action: () => Promise<void>) {
     // Una ref: dos acciones en el mismo render verían `busy` en falso las dos.
     if (working.current) return
@@ -104,7 +112,7 @@ export function App() {
     try {
       await action()
     } catch (e) {
-      setError(String(e))
+      fail(e)
     } finally {
       working.current = false
       setBusy(false)
@@ -225,7 +233,7 @@ export function App() {
     setTab(STRUCTURE)
   }
 
-  const cancel = () => api.cancel().catch((e) => setError(String(e)))
+  const cancel = () => api.cancel().catch(fail)
   const end = (action: () => Promise<void>, text: string) =>
     attempt(async () => {
       try {
@@ -289,13 +297,19 @@ export function App() {
     setTimeout(() => editorView.focus())
   }
 
+  // Como en un navegador: cerrar la pestaña activa lleva a la vecina; cerrar otra no te mueve.
+  const tabIds = () => [QUERY, ...(structure ? [STRUCTURE] : []), ...(admin ? [ADMIN] : []), ...open.map(tabId)]
   function closeTab(id: string) {
-    if (id === ADMIN) return setAdmin(false), setTab(QUERY)
     const close = () => {
+      if (id === tab) {
+        const ids = tabIds()
+        const i = ids.indexOf(id)
+        setTab(ids[i + 1] ?? ids[i - 1] ?? QUERY)
+      }
+      if (id === ADMIN) setAdmin(false)
       if (id === STRUCTURE) setStructure(null)
       setOpen((all) => all.filter((x) => tabId(x) !== id))
       setDirty((all) => all.filter((x) => x !== id))
-      setTab(QUERY)
     }
     if (dirty.includes(id)) setLeaving(() => close)
     else close()
@@ -397,7 +411,7 @@ export function App() {
         {/* Ejecutar queda aparte de Desconectar, y solo donde tiene sentido. */}
         <span className="run-slot">
           {slow !== null && !asked ? (
-            <button className="danger" onClick={cancel}><Icon name="cancel" />Cancelar <kbd>Esc</kbd></button>
+            <button onClick={cancel}><Icon name="cancel" />Cancelar <kbd>Esc</kbd></button>
           ) : tab === QUERY && (
             <button className="primary" onClick={run} disabled={busy || !code.trim()} title={selected ? 'Ejecuta solo lo seleccionado' : 'Ejecuta todo el editor'}>
               <Icon name="run" />{selected ? 'Ejecutar selección' : 'Ejecutar'} <kbd>{RUN_KEY}</kbd>
@@ -418,7 +432,7 @@ export function App() {
         onStructure={() => openStructure()}
         onAdmin={() => { setAdmin(true); setTab(ADMIN) }}
         onText={addText}
-        onError={(e) => setError(String(e))}
+        onError={fail}
       />
 
       <Splitter
@@ -442,18 +456,19 @@ export function App() {
           closable={(id) => id !== QUERY}
           tabs={[{ id: QUERY, label: 'Consulta' }, ...(structure ? [{ id: STRUCTURE, label: dirty.includes(STRUCTURE) ? 'Estructura •' : 'Estructura' }] : []), ...(admin ? [{ id: ADMIN, label: 'Administración' }] : []), ...open.map((t) => ({ id: tabId(t), label: `${t.name}${dirty.includes(tabId(t)) ? ' •' : ''}` }))]}
         />
-        {tab !== QUERY && error && <pre className="error" role="alert">{error}</pre>}
+        {tab !== QUERY && shownError && <pre className="error" role="alert">{shownError}</pre>}
         <div id="work-panel" role="tabpanel" className="panel">
           <div className="query" hidden={tab !== QUERY} style={{ gridTemplateRows: `auto ${editor}% 1px minmax(0, 1fr)` }}>
             <div className="grid-bar">
-              <button onClick={formatCode} disabled={!code.trim()} title="Mayús + Alt + F"><Icon name="format" />Dar formato</button>
-              <button onClick={() => explain(false)} disabled={busy || !code.trim()} title="Plan estimado: no ejecuta la consulta"><Icon name="explain" />Explicar</button>
-              {engine !== 'sqlite' && <button onClick={() => explain(true)} disabled={busy || !code.trim()} title="Ejecuta la consulta y mide cada paso">Plan real</button>}
+              <button onClick={formatCode} disabled={!code.trim()} title={code.trim() ? 'Mayús + Alt + F' : 'Escribe SQL primero'}><Icon name="format" />Dar formato</button>
+              <button onClick={() => explain(false)} disabled={busy || !code.trim()} title={code.trim() ? 'Plan estimado: no ejecuta la consulta' : 'Escribe SQL primero'}><Icon name="explain" />Explicar</button>
+              {engine !== 'sqlite' && <button onClick={() => explain(true)} disabled={busy || !code.trim()} title={code.trim() ? 'Ejecuta la consulta y mide cada paso' : 'Escribe SQL primero'}>Plan real</button>}
               <button onClick={() => setPanel('history')}><Icon name="history" />Historial</button>
               <button onClick={() => setPanel('favorites')}><Icon name="favorite" />Favoritos</button>
               <span className="push" />
               <button
                 disabled={!result?.columns.length}
+                title={result?.columns.length ? undefined : 'Ejecuta una consulta con resultados primero'}
                 onClick={() => setExporting([
                   { label: 'La consulta completa (la ejecuta de nuevo)', source: { type: 'query', sql: ran } },
                   { label: 'Solo las filas visibles', source: { type: 'visible', result: result! } },
@@ -487,7 +502,7 @@ export function App() {
               }}
             />
             <section className="results" aria-label="Resultados" aria-busy={busy} tabIndex={0}>
-              {error && <pre className="error" role="alert">{error}</pre>}
+              {shownError && <pre className="error" role="alert">{shownError}</pre>}
               {plan && result && (
                 <div className="grid-bar switch" role="group" aria-label="Qué mostrar">
                   <button aria-pressed={!showPlan} onClick={() => setShowPlan(false)}>Resultados</button>
@@ -495,7 +510,7 @@ export function App() {
                 </div>
               )}
               {plan && (showPlan || !result) ? <PlanView plan={plan} /> : result && <Results result={result} />}
-              {!result && !plan && !error && (
+              {!result && !plan && !shownError && (
                 slow !== null
                   ? <p className="empty">Ejecutando…</p>
                   : <p className="empty">Aquí verás los resultados. Ejecuta con <kbd>{RUN_KEY}</kbd>; con texto seleccionado, se ejecuta solo eso.</p>
@@ -554,9 +569,10 @@ export function App() {
       </main>
 
       <footer className="status" role="status">
-        {busy ? (
+        {/* Lo rápido no parpadea: el estado cambia solo cuando la espera se nota. */}
+        {busy && slow !== null ? (
           slow ? <span>Trabajando · {slow} s · <kbd>Esc</kbd> cancela</span> : 'Trabajando…'
-        ) : error ? (
+        ) : shownError ? (
           <span className="failed">Error</span>
         ) : result && tab === QUERY ? (
           <>
@@ -600,7 +616,7 @@ export function App() {
         env={profile.environment}
         target={where}
         sql={asked?.sql ?? ''}
-        action="Ejecutar"
+        action={verb(asked?.title)}
         typeToConfirm={asked?.type_name ?? undefined}
         onCancel={() => asked?.answer(null)}
         onConfirm={(typed) => asked?.answer({ token: asked.token, typed })}

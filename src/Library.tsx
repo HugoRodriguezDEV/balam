@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import { Dialog } from './design/Dialog'
 import { EnvBadge, ENVIRONMENTS, type Environment } from './design/EnvBadge'
@@ -17,7 +17,14 @@ function HistoryBody({ profile, onClose, onPick }: Shared) {
   const [data, setData] = useState<{ entries: api.Entry[]; days: number } | null>(null)
   const [error, setError] = useState('')
   const [wiping, setWiping] = useState(false)
-  const load = () => api.getHistory(environment, search).then(setData).catch((e) => setError(String(e)))
+  // Al escribir rápido, una respuesta vieja puede llegar después de la nueva: solo cuenta la última.
+  const asked = useRef(0)
+  const load = () => {
+    const n = ++asked.current
+    return api.getHistory(environment, search)
+      .then((d) => { if (n === asked.current) { setData(d); setError('') } })
+      .catch((e) => { if (n === asked.current) setError(String(e)) })
+  }
   useEffect(() => void load(), [environment, search])
   const change = (action: Promise<void>) => action.then(load).catch((e) => setError(String(e)))
 
@@ -42,7 +49,7 @@ function HistoryBody({ profile, onClose, onPick }: Shared) {
                 <span className={e.outcome === 'error' ? 'failed' : undefined}>{OUTCOMES[e.outcome]}</span>
               </span>
             </button>
-            <button className="square" aria-label="Borrar del historial" title="Borrar del historial" onClick={() => change(api.forgetHistory(e.id, null))}><Icon name="delete" /></button>
+            <button className="square danger-quiet" aria-label="Borrar del historial" title="Borrar del historial" onClick={() => change(api.forgetHistory(e.id, null))}><Icon name="delete" /></button>
           </li>
         ))}
       </ul>
@@ -86,6 +93,9 @@ function FavoritesBody({ profile, code, onClose, onPick }: Shared & { code: stri
   const [folder, setFolder] = useState('')
   const [mine, setMine] = useState(false)
   const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
+  // Lo eliminado se puede recuperar mientras el diálogo siga abierto.
+  const [removed, setRemoved] = useState<api.Favorite | null>(null)
   const load = () => api.listFavorites(profile.id).then(setItems).catch((e) => setError(String(e)))
   useEffect(() => void load(), [])
   const change = (action: Promise<void>) => action.then(load).catch((e) => setError(String(e)))
@@ -105,18 +115,30 @@ function FavoritesBody({ profile, code, onClose, onPick }: Shared & { code: stri
                 <button className="entry" onClick={() => { onPick(f.sql); onClose() }} title="Copiar al editor">
                   <strong>{f.name}{f.profile_id && ' · solo este perfil'}</strong><code>{f.sql}</code>
                 </button>
-                <button className="square" aria-label={`Eliminar ${f.name}`} title="Eliminar" onClick={() => change(api.deleteFavorite(f.id))}><Icon name="delete" /></button>
+                <button className="square danger-quiet" aria-label={`Eliminar ${f.name}`} title="Eliminar" onClick={() => { setSaved(''); void change(api.deleteFavorite(f.id).then(() => setRemoved(f))) }}><Icon name="delete" /></button>
               </li>
             ))}
           </ul>
         </section>
       ))}
+      {removed && (
+        <p className="notice success" role="status">
+          <Icon name="success" /><span>Se eliminó “{removed.name}”.</span>
+          <button onClick={() => { const f = removed; setRemoved(null); void change(api.saveFavorite({ ...f, id: 0 })) }}><Icon name="rollback" />Deshacer</button>
+        </p>
+      )}
       {found.length === 0 && <p className="empty">{items.length ? 'Ninguno coincide.' : 'Aún no hay favoritos.'}</p>}
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          void change(api.saveFavorite({ id: 0, name, folder, sql: code, profile_id: mine ? profile.id : null }))
-          setName('')
+          const kept = name.trim()
+          setSaved('')
+          setRemoved(null)
+          // El nombre se borra solo si se guardó: un error no pierde lo escrito.
+          void change(api.saveFavorite({ id: 0, name: kept, folder: folder.trim(), sql: code, profile_id: mine ? profile.id : null }).then(() => {
+            setName('')
+            setSaved(`Se guardó “${kept}” en Favoritos.`)
+          }))
         }}
       >
         <h3>Guardar lo que está en el editor</h3>
@@ -125,9 +147,10 @@ function FavoritesBody({ profile, code, onClose, onPick }: Shared & { code: stri
           <label>Carpeta (opcional)<input value={folder} onChange={(e) => setFolder(e.target.value)} /></label>
         </div>
         <label className="check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Solo para este perfil</label>
+        {saved && <p className="notice success" role="status"><Icon name="success" /><span>{saved}</span></p>}
         <footer>
           <button type="button" onClick={onClose}>Cerrar</button>
-          <button className="primary" disabled={!code.trim()}><Icon name="favorite" />Guardar</button>
+          <button className="primary" disabled={!code.trim()} title={code.trim() ? undefined : 'Escribe SQL en el editor primero'}><Icon name="favorite" />Guardar</button>
         </footer>
       </form>
     </div>

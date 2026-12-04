@@ -107,8 +107,18 @@ function Automatic({ profile, busy, attempt, onToast }: AdminProps) {
   const [time, setTime] = useState('03:00')
   const [dir, setDir] = useState('')
   const [keep, setKeep] = useState<api.AutoPlan['keep']>({ keep: 'count', n: 7 })
+  // Si no se pudo leer, no se finge que no hay plan.
+  const [failed, setFailed] = useState(false)
   const load = async () => {
-    const mine = (await api.autoBackups()).find((s) => s.plan.profile === profile.id) ?? null
+    setFailed(false)
+    let all: api.AutoStatus[]
+    try {
+      all = await api.autoBackups()
+    } catch (e) {
+      setFailed(true)
+      throw e
+    }
+    const mine = all.find((s) => s.plan.profile === profile.id) ?? null
     setStatus(mine)
     if (!mine) return
     setTime(`${String(mine.plan.hour).padStart(2, '0')}:${String(mine.plan.minute).padStart(2, '0')}`)
@@ -127,6 +137,7 @@ function Automatic({ profile, busy, attempt, onToast }: AdminProps) {
     <section>
     <form onSubmit={(e) => { e.preventDefault(); void save() }}>
       <h3>Respaldo automático diario</h3>
+      {failed && !busy && <p className="notice error" role="alert"><Icon name="error" /><span>No se pudo leer si ya hay un respaldo programado.</span><button type="button" onClick={() => attempt(load)}><Icon name="refresh" />Reintentar</button></p>}
       {status?.problem && <p className="notice warning"><Icon name="warning" /><span>{status.problem}</span></p>}
       {status && <p className="hint">{status.last ? `${status.last.ok ? 'Último correcto' : 'Último intento, fallido'}: ${new Date(status.last.at * 1000).toLocaleString('es-MX')}. ${status.last.ok ? status.last.message : ''}` : 'Programado. Todavía no ha corrido.'}</p>}
       <div className="pair">
@@ -145,7 +156,7 @@ function Automatic({ profile, busy, attempt, onToast }: AdminProps) {
       </p>
       <p className="hint">Respalda la base completa {api.databaseName(profile.target)} aunque Balam esté cerrado, si tu sesión está iniciada y el llavero abierto. Necesita la contraseña guardada en el perfil. El respaldo más nuevo nunca se borra.</p>
       <p className="buttons">
-        <button disabled={busy || !dir}><Icon name="schedule" />{status ? 'Guardar cambios' : 'Programar'}</button>
+        <button disabled={busy || !dir || failed} title={!dir ? 'Elige la carpeta primero' : undefined}><Icon name="schedule" />{status ? 'Guardar cambios' : 'Programar'}</button>
         {status && <button type="button" disabled={busy} onClick={() => attempt(async () => { try { onToast(`Respaldo correcto: ${await api.runAutoBackup(profile.id)}`) } finally { await load() } })}>Correr ahora</button>}
         {status && (
           <SureButton
@@ -176,8 +187,9 @@ function ServerBackup({ profile, busy, readOnly, attempt, ask, onToast }: AdminP
       <p className="notice warning"><Icon name="warning" /><span>SQL Server guarda la copia en <strong>su</strong> disco, no en esta computadora.</span></p>
       <label>Nombre del archivo<input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} /></label>
       <p className="buttons">
-        <button disabled={busy || readOnly || !name} onClick={() => attempt(async () => {
-          const made = await api.backupOnServer(name)
+        <button disabled={busy || readOnly || !name.trim()} onClick={() => attempt(async () => {
+          // Un espacio o un salto de línea pegado al final no es parte del nombre.
+          const made = await api.backupOnServer(name.trim())
           setPath(made)
           onToast(`Respaldo comprobado: ${made}`)
         })}><Icon name="backup" />Respaldar</button>
@@ -185,9 +197,9 @@ function ServerBackup({ profile, busy, readOnly, attempt, ask, onToast }: AdminP
       <label>Archivo en el servidor<input value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} /></label>
       <label>Base nueva<input value={database} onChange={(e) => setDatabase(e.target.value)} spellCheck={false} /></label>
       <p className="buttons">
-        <button disabled={busy || readOnly || !path || !database} onClick={() => attempt(async () => {
-          const done = await confirmed(ask, 'Restaurar en una base nueva', (c) => api.restoreOnServer(path, database, c))
-          if (done) onToast(`Se creó la base ${database}.`)
+        <button disabled={busy || readOnly || !path.trim() || !database.trim()} onClick={() => attempt(async () => {
+          const done = await confirmed(ask, 'Restaurar en una base nueva', (c) => api.restoreOnServer(path.trim(), database.trim(), c))
+          if (done) onToast(`Se creó la base ${database.trim()}.`)
         })}><Icon name="restore" />Restaurar en una base nueva</button>
       </p>
     </section>
@@ -294,7 +306,7 @@ function Import({ busy, readOnly, tables, attempt, ask, onChanged, onText, onToa
       {file?.source.format === 'csv' && (
         <SeparatorField value={file.source.separator} onChange={(separator) => void attempt(() => read(file.path, { format: 'csv', separator }))} />
       )}
-      {file && !preview && <p className="empty">Leyendo archivo…</p>}
+      {file && !preview && <p className="empty">{busy ? 'Leyendo archivo…' : 'No se pudo leer el archivo. Revisa el error de arriba o elige otro.'}</p>}
       {preview && (
         <>
           <label>Tabla de destino

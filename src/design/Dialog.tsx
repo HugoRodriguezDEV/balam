@@ -16,7 +16,13 @@ export function Dialog({ open, title, onClose, children }: DialogProps) {
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
   }, [open])
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose() }}>
+    <dialog
+      ref={ref}
+      aria-labelledby={id}
+      onCancel={(e) => { e.preventDefault(); onClose() }}
+      // Algunos WebView cierran el diálogo aunque se cancele el evento: el estado de React se entera igual.
+      onClose={() => { if (open) onClose() }}
+    >
       <h2 id={id}>{title}</h2>
       {open && children}
     </dialog>

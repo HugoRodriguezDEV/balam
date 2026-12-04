@@ -234,7 +234,8 @@ dialog label.inline select { width: auto; }
 
 /* Botones con otro peso */
 button.danger { background: var(--env-production); border-color: transparent; color: var(--on-env); font-weight: 600; }
-button.link { height: auto; padding: 0; justify-self: start; background: none; border: 0; color: var(--muted); font-size: var(--text-sm); text-decoration: underline; }
+/* 24 px de alto como mínimo: se atina aunque se vea como texto. */
+button.link { height: auto; min-height: 24px; padding: 0; justify-self: start; background: none; border: 0; color: var(--muted); font-size: var(--text-sm); text-decoration: underline; }
 @media (hover: hover) and (pointer: fine) {
   button.danger:hover:not(:disabled) { background: var(--danger); }
   button.link:hover:not(:disabled) { background: none; color: var(--text); }
@@ -382,7 +383,7 @@ button[aria-pressed='true'] { background: var(--bg); border-color: var(--accent)
 .node { font: var(--text-xs) / 1.7 var(--mono); overflow-wrap: anywhere; }
 details.node { gap: 0; }
 details.node > .node { margin: 0; padding-left: 16px; }
-.node summary { padding: 0; cursor: pointer; }
+.node summary { padding: 2px 0; cursor: pointer; }
 .node b { font-weight: 500; color: var(--muted); }
 
 /* Pulido UX: acciones de peso distinto */
@@ -415,7 +416,7 @@ button.quiet { background: none; border-color: transparent; }
 .run-slot { display: flex; justify-content: flex-end; margin-left: var(--space-2); }
 .run-slot button { min-width: 150px; }
 .tabs button { gap: var(--space-1); }
-.tab-close { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -8px; border-radius: var(--radius); color: var(--muted); }
+.tab-close { display: grid; place-items: center; width: 24px; height: 24px; margin-right: -10px; border-radius: var(--radius); color: var(--muted); }
 .tab-close .icon { width: 12px; height: 12px; }
 @media (hover: hover) and (pointer: fine) { .tab-close:hover { background: var(--border); color: var(--text); } }
 .explorer-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 10px 10px; }

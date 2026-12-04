@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { Icon } from './Icon'
 
 type Tab = { id: string; label: string }
@@ -17,11 +17,19 @@ type Props = {
 export function Tabs({ label, tabs, active, panelId, onSelect, onClose, closable = () => true }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const canClose = (id: string) => !!onClose && closable(id)
+  // Al cerrar con Supr, el botón enfocado desaparece: el foco pasa a la pestaña que queda activa.
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!refocus.current) return
+    refocus.current = false
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
+  })
 
   function onKeyDown(e: KeyboardEvent) {
     const i = tabs.findIndex((t) => t.id === active)
     if (e.key === 'Delete' && canClose(active)) {
       e.preventDefault()
+      refocus.current = true
       return onClose!(active)
     }
     const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key]

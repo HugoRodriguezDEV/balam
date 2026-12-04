@@ -45,7 +45,9 @@ export function Supabase({ busy, readOnly, attempt, ask, onToast }: SectionProps
     await load()
   }
 
-  if (project === undefined) return <p className="empty">Cargando…</p>
+  if (project === undefined) {
+    return <p className="empty">{busy ? 'Cargando…' : <>No se pudo saber si hay un proyecto de Supabase. <button onClick={() => attempt(async () => setProject(await api.supabaseProject()))}><Icon name="refresh" />Reintentar</button></>}</p>
+  }
   if (project === null) {
     return (
       <div className="admin-stack">
@@ -100,6 +102,7 @@ export function Supabase({ busy, readOnly, attempt, ask, onToast }: SectionProps
                         <td>
                           <span className="buttons">
                             <button disabled={busy} onClick={() => attempt(async () => setSeen({ slug: f.slug, source: await api.supabaseSource(f.slug) }))}>Ver código</button>
+                            <span className="gap" />
                             <button className="danger-quiet" disabled={busy || readOnly} onClick={() => attempt(() => finish(`Eliminar ${f.slug}`, 'Función eliminada.', (c) => api.supabaseDelete(f.slug, f.version, c)))}>Eliminar</button>
                           </span>
                         </td>

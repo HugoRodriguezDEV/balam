@@ -15,6 +15,7 @@ export function Copy(props: SectionProps) {
   const [plan, setPlan] = useState<api.TablePlan[] | null>(null)
   const [replace, setReplace] = useState(false)
   const [waiver, setWaiver] = useState('')
+  const [copied, setCopied] = useState<[string, number][] | null>(null)
   const production = profile.environment === 'production'
   const real = other?.tables.filter((t) => !t.view) ?? []
 
@@ -34,11 +35,14 @@ export function Copy(props: SectionProps) {
 
   const run = () =>
     attempt(async () => {
-      const request = { tables: plan!, replace, waiver }
+      setCopied(null)
+      // Un espacio pegado al final no cambia lo que se aceptó.
+      const request = { tables: plan!, replace, waiver: waiver.trim() }
       const result = await confirmed(ask, `Copiar de ${other!.profile.name} a ${profile.name}`, (c) => api.copyData(request, c))
       if (!result) return
       await onChanged()
       const rows = result.done.rows.reduce((n, r) => n + r[1], 0)
+      setCopied(result.done.rows)
       onToast(`Se copiaron ${api.describeSize(rows, 'fila', 'filas')}.${result.done.open ? ' Falta confirmar la transacción.' : ''}`)
     })
 
@@ -127,6 +131,13 @@ export function Copy(props: SectionProps) {
             </>
           )}
           <p className="buttons"><button className="primary" disabled={busy || readOnly || stuck.length > 0} onClick={run}><Icon name="copy" />Copiar datos</button></p>
+          {/* El resultado se queda a la vista, por tabla: el aviso de abajo desaparece solo. */}
+          {copied && (
+            <div className="notice success" role="status">
+              <Icon name="success" />
+              <span>Copiado: {copied.map(([table, n]) => `${table} (${api.describeSize(n, 'fila', 'filas')})`).join(', ') || 'nada'}.</span>
+            </div>
+          )}
         </section>
       )}
     </div>

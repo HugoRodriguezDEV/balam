@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as api from './api'
 import { Dialog } from './design/Dialog'
 import { Icon } from './design/Icon'
@@ -48,10 +48,23 @@ const blank = (engine: api.Engine): api.ColumnDef => ({ name: '', kind: TYPES[en
 
 export function StructureForm(props: Props) {
   const { editing, engine, onClose } = props
+  // Una tabla nueva a medio escribir no se pierde con un Esc: primero se pregunta.
+  const dirty = useRef(false)
+  const [closing, setClosing] = useState(false)
+  useEffect(() => { dirty.current = false; setClosing(false) }, [editing])
+  const close = () => (dirty.current ? setClosing(true) : onClose())
   return (
-    <Dialog open={!!editing} title={editing ? TITLES[editing.form] : ''} onClose={onClose}>
+    <Dialog open={!!editing} title={editing ? TITLES[editing.form] : ''} onClose={close}>
       <datalist id="sql-types">{TYPES[engine].map((t) => <option key={t} value={t} />)}</datalist>
-      {editing?.form === 'table' && <TableForm {...props} schema={editing.schema} />}
+      {closing && (
+        <p className="notice warning wipe" role="alert">
+          <Icon name="warning" />
+          <span>Lo que escribiste se perderá.</span>
+          <button data-initial-focus autoFocus onClick={() => setClosing(false)}>Seguir editando</button>
+          <button className="danger" onClick={onClose}>Descartar</button>
+        </p>
+      )}
+      {editing?.form === 'table' && <TableForm {...props} onClose={close} schema={editing.schema} onDirty={(d) => { dirty.current = d }} />}
       {editing?.form === 'rename' && <RenameForm {...props} table={editing.table} />}
       {editing?.form === 'column' && <ColumnForm {...props} table={editing.table} column={editing.column} />}
       {editing?.form === 'primary-key' && <KeyForm {...props} table={editing.table} />}
@@ -95,11 +108,12 @@ function ColumnFields({ value, onChange }: { value: api.ColumnDef; onChange: (c:
   )
 }
 
-function TableForm({ schema: first, engine, model, onAdd, onClose }: Props & { schema: string }) {
+function TableForm({ schema: first, engine, model, onAdd, onClose, onDirty }: Props & { schema: string; onDirty: (dirty: boolean) => void }) {
   const [schema, setSchema] = useState(first)
   const [name, setName] = useState('')
   const [columns, setColumns] = useState([{ ...blank(engine), name: 'id', kind: TYPES[engine][engine === 'sqlite' ? 0 : 2], nullable: false }])
   const [key, setKey] = useState([true])
+  useEffect(() => onDirty(!!name.trim() || columns.length > 1), [name, columns.length])
   const schemas = [...new Set([first, ...model.map((t) => t.schema)])]
   const ready = !!name.trim() && columns.every((c) => c.name.trim() && c.kind.trim())
   return (
@@ -219,6 +233,8 @@ function RelationForm({ start, model, check, onAdd, onClose }: Props & { start: 
   const [onUpdate, setOnUpdate] = useState<api.FkAction>('no-action')
   const [bad, setBad] = useState<api.QueryResult | null>(null)
   const [checking, setChecking] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const ready = !!to && pairs.every((p) => p.from && p.to) && !checking
 
   async function submit() {
@@ -233,8 +249,14 @@ function RelationForm({ start, model, check, onAdd, onClose }: Props & { start: 
     }
     if (!bad) {
       setChecking(true)
-      const found = await check(at(table), key)
-      setChecking(false)
+      let found: api.QueryResult | null
+      try {
+        found = await check(at(table), key)
+      } finally {
+        if (alive.current) setChecking(false)
+      }
+      // Si se canceló mientras revisaba, no se agrega nada.
+      if (!alive.current) return
       if (found?.rows.length) return setBad(found)
     }
     onAdd([{ type: 'add-foreign-key', table: at(table), key }])

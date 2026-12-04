@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { confirmed } from './Admin'
 import * as api from './api'
-import { verb, ConfirmDialog } from './design/Dialog'
+import { verb, ConfirmDialog, Dialog } from './design/Dialog'
 import { EnvBadge } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { Tabs } from './design/Tabs'
 import { Toast, type Message } from './design/Toast'
+import { useSlow } from './design/useSlow'
 import { FavoritesDialog, HistoryDialog } from './Library'
 import { SettingsButton } from './Settings'
 
 type Asked = api.Question & { title?: string; answer: (c: api.Confirmation | null) => void }
 type Found = { docs: api.MongoDoc[]; next: number | null }
-/** `whole`: se leyeron documentos completos, así que se pueden editar. */
-type Opened = { name: string; view: boolean; found: Found; whole: boolean }
+type By = { filter: string; projection: string; sort: string }
+/** `whole`: se leyeron documentos completos, así que se pueden editar. `by`: con qué se buscó. */
+type Opened = { name: string; view: boolean; found: Found; whole: boolean; by: By }
+type Mark = (id: string, dirty: boolean) => void
+const NONE: By = { filter: '', projection: '', sort: '' }
+const READ_ONLY = 'Solo lectura: usa «Solo lectura» arriba para permitir escrituras'
 
 /** El salto de línea evita que un comentario del usuario se coma el resto. */
 const findText = (name: string, filter: string, projection: string, sort: string) =>
@@ -40,7 +45,15 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
   const [unlocking, setUnlocking] = useState(false)
   const [panel, setPanel] = useState<'history' | 'favorites' | null>(null)
   const [toast, setToast] = useState<Message | null>(null)
+  // Qué lista no se pudo cargar: se dice, en vez de mostrarla vacía.
+  const [failed, setFailed] = useState<'collections' | 'documents' | null>(null)
+  const [leaving, setLeaving] = useState<(() => void) | null>(null)
   const working = useRef(false)
+  // Documentos en edición: cambiar de colección o de base no los borra en silencio.
+  const drafts = useRef(new Set<string>())
+  const mark: Mark = useCallback((key, dirty) => { if (dirty) drafts.current.add(key); else drafts.current.delete(key) }, [])
+  const guard = (go: () => void) => (drafts.current.size ? setLeaving(() => go) : go())
+  const slow = useSlow(busy && !asked)
   const closeToast = useCallback(() => setToast(null), [])
 
   async function attempt(action: () => Promise<void>) {
@@ -65,8 +78,14 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
     setOpen(null)
     setIndexes(null)
     setAnswer(null)
-    setCollections([])
-    setCollections(await api.mongoCollections(name))
+    setFailed(null)
+    try {
+      setCollections(await api.mongoCollections(name))
+    } catch (e) {
+      setCollections([])
+      setFailed('collections')
+      throw e
+    }
   }
   useEffect(() => void attempt(async () => {
     const found = await api.mongoInfo()
@@ -81,26 +100,36 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
     const result = await confirmed(ask, '¿Ejecutar esta operación?', (c) => api.mongoRun(db, text, c))
     return result && result.done.status === 'page' ? result.done : null
   }
-  const search = async (of: { name: string; view: boolean }, by = { filter, projection, sort }) => {
-    const found = await run(findText(of.name, by.filter, by.projection, by.sort))
-    if (found) setOpen({ ...of, found, whole: !by.projection.trim() && !of.view })
+  const search = async (of: { name: string; view: boolean }, by: By = { filter, projection, sort }) => {
+    setFailed(null)
+    try {
+      const found = await run(findText(of.name, by.filter, by.projection, by.sort))
+      if (found) setOpen({ name: of.name, view: of.view, found, whole: !by.projection.trim() && !of.view, by })
+    } catch (e) {
+      // Reintentar debe volver a esta colección, no a la anterior.
+      setOpen({ name: of.name, view: of.view, found: { docs: [], next: null }, whole: false, by })
+      setFailed('documents')
+      throw e
+    }
   }
-  const pickCollection = (c: { name: string; view: boolean }) => attempt(async () => {
+  // Los documentos anteriores siguen a la vista hasta que llegan los nuevos: nada parpadea.
+  const pickCollection = (c: { name: string; view: boolean }) => guard(() => void attempt(async () => {
     setFilter('')
     setProjection('')
     setSort('')
     setIndexes(null)
-    setOpen({ ...c, found: { docs: [], next: null }, whole: false })
     setTab('documents')
-    await search(c, { filter: '', projection: '', sort: '' })
-  })
+    drafts.current.clear()
+    await search(c, NONE)
+  }))
   const edit = (change: api.MongoEdit, title: string, done: string) => {
     let ok = false
     return attempt(async () => {
       if (!open || !(await confirmed(ask, title, (c) => api.mongoEdit(db, open.name, change, c)))) return
       ok = true
       setToast({ kind: 'success', text: done })
-      await search(open)
+      // Con la misma búsqueda que se ve, no con lo que haya en los campos sin buscar.
+      await search(open, open.by)
     }).then(() => ok)
   }
   const more = (found: Found, put: (f: Found) => void) => attempt(async () => {
@@ -137,7 +166,7 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
 
       <nav aria-label="Colecciones">
         <div className="explorer-top">
-          <select aria-label="Base" value={db} disabled={busy} onChange={(e) => attempt(() => choose(e.target.value))}>
+          <select aria-label="Base" value={db} disabled={busy} onChange={(e) => { const name = e.target.value; guard(() => { drafts.current.clear(); void attempt(() => choose(name)) }) }}>
             {(info?.databases ?? []).map((d) => <option key={d}>{d}</option>)}
           </select>
           <div className="search"><input type="search" aria-label="Buscar colección" placeholder="Buscar colección" value={wanted} onChange={(e) => setWanted(e.target.value)} spellCheck={false} /></div>
@@ -146,13 +175,16 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
           <ul>
             {listed.map((c) => (
               <li key={c.name}>
-                <button aria-current={open?.name === c.name || undefined} disabled={busy} title={c.name} onClick={() => pickCollection(c)}>
+                {/* Sin `disabled`: el foco no se pierde al abrir con Enter; `attempt` ya evita dobles clics. */}
+                <button aria-current={open?.name === c.name || undefined} title={c.name} onClick={() => pickCollection(c)}>
                   <Icon name={c.view ? 'view' : 'table'} /><span>{c.name}</span> {c.view && <small>vista</small>}
                 </button>
               </li>
             ))}
           </ul>
-          {!listed.length && <p className="empty">{busy ? 'Cargando…' : collections.length ? 'Ninguna colección coincide.' : 'Esta base no tiene colecciones.'}</p>}
+          {failed === 'collections' && !busy ? (
+            <p className="empty">No se pudieron leer las colecciones. <button onClick={() => attempt(() => choose(db))}><Icon name="refresh" />Reintentar</button></p>
+          ) : !listed.length && <p className="empty">{busy ? 'Cargando…' : collections.length ? 'Ninguna colección coincide.' : 'Esta base no tiene colecciones.'}</p>}
         </div>
       </nav>
 
@@ -183,8 +215,9 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
               <div className="admin-stack wide">
                 {info?.note && <p className="notice warning"><Icon name="warning" /><span>{info.note}</span></p>}
                 {tab !== 'console' && !open && <p className="empty">Elige una colección para verla.</p>}
-                {tab === 'documents' && open && (
-                  <>
+                {/* Los documentos siguen montados al cambiar de pestaña: una edición abierta no se pierde. */}
+                {open && (
+                  <div hidden={tab !== 'documents'} className="admin-stack wide">
                     <form onSubmit={(e) => { e.preventDefault(); void attempt(() => search(open)) }}>
                       <label>Filtro<input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={'{ especie: "jaguar" }'} spellCheck={false} autoComplete="off" /></label>
                       <div className="pair">
@@ -194,15 +227,17 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
                       <p className="buttons"><button className="primary" disabled={busy}><Icon name="search" />Buscar</button></p>
                     </form>
                     {!open.whole && !open.view && !!open.found.docs.length && <p className="hint">Con campos elegidos, los documentos están incompletos y no se editan.</p>}
-                    <Documents found={open.found} asTable={asTable} busy={busy} locked={!open.whole || readOnly} onMore={() => more(open.found, (found) => setOpen({ ...open, found }))} edit={edit} />
-                  </>
+                    {failed === 'documents' && !busy
+                      ? <p className="empty">No se pudieron leer los documentos. <button onClick={() => attempt(() => search(open, open.by))}><Icon name="refresh" />Reintentar</button></p>
+                      : <Documents found={open.found} asTable={asTable} busy={busy} locked={!open.whole || readOnly} why={readOnly ? READ_ONLY : !open.whole ? 'Con campos elegidos, el documento está incompleto' : undefined} mark={mark} onMore={() => more(open.found, (found) => setOpen({ ...open, found }))} edit={edit} />}
+                  </div>
                 )}
                 {tab === 'indexes' && open && (indexes ? <Documents found={{ docs: indexes, next: null }} asTable={false} busy={busy} /> : !busy && <p className="empty">No se pudieron leer los índices.</p>)}
                 {tab === 'new' && open && (
                   <form onSubmit={(e) => { e.preventDefault(); void edit({ type: 'insert', text: fresh }, `Insertar en ${open.name}`, 'Documento insertado.').then((ok) => { if (ok) { setFresh('{\n  \n}'); setTab('documents') } }) }}>
                     <label>Documento<textarea rows={14} value={fresh} onChange={(e) => setFresh(e.target.value)} spellCheck={false} /></label>
                     <Types />
-                    <p className="buttons"><button className="primary" disabled={busy || readOnly || open.view}><Icon name="add" />Insertar</button></p>
+                    <p className="buttons"><button className="primary" disabled={busy || readOnly || open.view} title={readOnly ? READ_ONLY : open.view ? 'Es una vista: no admite documentos' : undefined}><Icon name="add" />Insertar</button></p>
                   </form>
                 )}
                 {tab === 'console' && (
@@ -222,7 +257,7 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
       </main>
 
       <footer className="status" role="status">
-        {busy ? 'Trabajando…' : error ? <span className="failed">Error</span> : 'Listo'}
+        {slow ? 'Trabajando…' : error ? <span className="failed">Error</span> : 'Listo'}
         <span className="end" />
         {shown && <span>{api.describeSize(shown.docs.length, 'documento', 'documentos')}{shown.next !== null && ', hay más'}</span>}
       </footer>
@@ -252,6 +287,13 @@ export function MongoView({ profile, encrypted, onClose }: { profile: api.MongoP
       <HistoryDialog open={panel === 'history'} profile={profile} onClose={() => setPanel(null)} onPick={pickText} />
       <FavoritesDialog open={panel === 'favorites'} profile={profile} code={line} onClose={() => setPanel(null)} onPick={pickText} />
       <Toast message={toast} onClose={closeToast} />
+      <Dialog open={!!leaving} title="Hay cambios sin guardar" onClose={() => setLeaving(null)}>
+        <p>Estás editando un documento. Se perderá si sigues.</p>
+        <footer>
+          <button data-initial-focus onClick={() => setLeaving(null)}>Seguir editando</button>
+          <button className="danger" onClick={() => { const go = leaving!; setLeaving(null); drafts.current.clear(); go() }}>Descartar cambios</button>
+        </footer>
+      </Dialog>
     </div>
   )
 }
@@ -263,15 +305,18 @@ type DocumentsProps = {
   asTable: boolean
   busy: boolean
   locked?: boolean
+  /** Por qué no se puede editar. */
+  why?: string
+  mark?: Mark
   onMore?: () => void
   edit?: (change: api.MongoEdit, title: string, done: string) => Promise<boolean>
 }
 
-function Documents({ found: { docs, next }, asTable, busy, locked, onMore, edit }: DocumentsProps) {
+function Documents({ found: { docs, next }, asTable, busy, locked, why, mark, onMore, edit }: DocumentsProps) {
   const columns = [...new Set(docs.flatMap((d) => (d.tree.k === 'object' ? d.tree.items.map(([k]) => k) : [])))].slice(0, 100)
   return (
     <>
-      {!docs.length && !busy && <p className="empty">Ningún documento.</p>}
+      {!docs.length && <p className="empty">{busy ? 'Cargando…' : 'Ningún documento.'}</p>}
       {asTable && !!docs.length ? (
         <div className="scroll tall" tabIndex={0}>
           <table className="admin-table">
@@ -285,23 +330,30 @@ function Documents({ found: { docs, next }, asTable, busy, locked, onMore, edit 
           </table>
         </div>
       ) : (
-        <ul className="documents">{docs.map((d, i) => <DocumentItem key={`${i}.${d.text}`} doc={d} busy={busy} locked={locked} edit={edit} />)}</ul>
+        <ul className="documents">{docs.map((d, i) => <DocumentItem key={`${i}.${d.text}`} id={`${i}`} doc={d} busy={busy} locked={locked} why={why} mark={mark} edit={edit} />)}</ul>
       )}
       {next !== null && onMore && <p className="buttons"><button disabled={busy} onClick={onMore}><Icon name="more" />Mostrar más</button></p>}
     </>
   )
 }
 
-function DocumentItem({ doc, busy, locked, edit }: { doc: api.MongoDoc; busy: boolean } & Pick<DocumentsProps, 'locked' | 'edit'>) {
+function DocumentItem({ id, doc, busy, locked, why, mark, edit }: { id: string; doc: api.MongoDoc; busy: boolean } & Pick<DocumentsProps, 'locked' | 'why' | 'mark' | 'edit'>) {
   const [draft, setDraft] = useState<string | null>(null)
   const { text } = doc
+  useEffect(() => { mark?.(id, draft !== null && draft !== text); return () => mark?.(id, false) }, [draft])
   if (draft !== null && text !== null && edit) {
+    const save = () => edit({ type: 'replace', old: text, text: draft }, 'Cambiar el documento', 'Guardado.')
     return (
       <li>
-        <textarea autoFocus aria-label="Documento" rows={Math.min(24, draft.split('\n').length + 1)} value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} />
+        {/* Como en la tabla: Esc cancela y Ctrl+Enter guarda. */}
+        <textarea autoFocus aria-label="Documento" rows={Math.min(24, draft.split('\n').length + 1)} value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { e.stopPropagation(); setDraft(null) }
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!busy && draft !== text) void save() }
+          }} />
         <Types />
         <span className="buttons">
-          <button className="primary" disabled={busy || draft === text} onClick={() => edit({ type: 'replace', old: text, text: draft }, 'Cambiar el documento', 'Guardado.')}>Guardar</button>
+          <button className="primary" disabled={busy || draft === text} title="Ctrl+Enter" onClick={() => void save()}>Guardar</button>
           <button onClick={() => setDraft(null)}>Cancelar</button>
         </span>
       </li>
@@ -313,8 +365,8 @@ function DocumentItem({ doc, busy, locked, edit }: { doc: api.MongoDoc; busy: bo
       {text === null && <p className="hint">Pesa más de 1 MB: solo se muestra su _id.</p>}
       {edit && text !== null && (
         <span className="buttons">
-          <button disabled={busy || locked} onClick={() => setDraft(text)}>Editar</button>
-          <button className="danger-quiet push-right" disabled={busy || locked} onClick={() => edit({ type: 'delete', old: text }, 'Eliminar el documento', 'Documento eliminado.')}><Icon name="delete" />Eliminar</button>
+          <button disabled={busy || locked} title={locked ? why : undefined} onClick={() => setDraft(text)}>Editar</button>
+          <button className="danger-quiet push-right" disabled={busy || locked} title={locked ? why : undefined} onClick={() => edit({ type: 'delete', old: text }, 'Eliminar el documento', 'Documento eliminado.')}><Icon name="delete" />Eliminar</button>
         </span>
       )}
     </li>

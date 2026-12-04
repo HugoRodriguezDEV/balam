@@ -17,12 +17,15 @@ export function TeamDialog(props: Props) {
 function TeamBody({ profiles, team, onClose, onChanged }: Props) {
   const [chosen, setChosen] = useState<string[]>([])
   const [preview, setPreview] = useState('')
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
   const shareable = profiles.filter((p) => p.target.engine !== 'sqlite')
 
   const attempt = (action: () => Promise<unknown>) => {
-    setMessage('')
-    action().catch((e) => setMessage(String(e)))
+    if (busy) return
+    setBusy(true)
+    setMessage(null)
+    action().catch((e) => setMessage({ error: true, text: String(e) })).finally(() => setBusy(false))
   }
 
   function toggle(id: string) {
@@ -40,10 +43,10 @@ function TeamBody({ profiles, team, onClose, onChanged }: Props) {
         {team?.path && <p><code>{team.path}</code></p>}
         {team?.error && <p className="error" role="alert">{team.error}</p>}
         <p className="buttons">
-          <button data-initial-focus onClick={() => attempt(async () => { const path = await api.pickFile(); if (path) { await api.setTeamFile(path); onChanged() } })}>
+          <button data-initial-focus disabled={busy} onClick={() => attempt(async () => { const path = await api.pickFile(); if (path) { await api.setTeamFile(path); onChanged() } })}>
             {team?.path ? 'Cambiar archivo…' : 'Elegir archivo…'}
           </button>
-          {team?.path && <button onClick={() => attempt(async () => { await api.setTeamFile(null); onChanged() })}>Dejar de usarlo</button>}
+          {team?.path && <button disabled={busy} onClick={() => attempt(async () => { await api.setTeamFile(null); onChanged() })}>Dejar de usarlo</button>}
         </p>
         <ul className="changes">
           {team?.changes.map((change) => {
@@ -57,7 +60,7 @@ function TeamBody({ profiles, team, onClose, onChanged }: Props) {
                 </p>
                 {server_changed && <p className="notice warning"><Icon name="warning" /><span>Apunta a otro servidor. Tendrás que escribir tu contraseña otra vez.</span></p>}
                 {weakens && <p className="notice warning"><Icon name="warning" /><span>Quita protecciones que hoy tienes.</span></p>}
-                <button onClick={() => attempt(async () => { await api.applyChange(shared); onChanged() })}>{is_new ? 'Agregar' : 'Aplicar cambio'}</button>
+                <button disabled={busy} onClick={() => attempt(async () => { await api.applyChange(shared); onChanged() })}>{is_new ? 'Agregar' : 'Aplicar cambio'}</button>
               </li>
             )
           })}
@@ -76,11 +79,13 @@ function TeamBody({ profiles, team, onClose, onChanged }: Props) {
           <>
             <p className="notice warning"><Icon name="warning" /><span>Incluye nombres de servidores y bases. Guárdalo en un lugar privado.</span></p>
             <pre className="confirm-sql" tabIndex={0} aria-label="Contenido exacto del archivo">{preview}</pre>
-            <button onClick={() => attempt(async () => { if (await api.exportProfiles(chosen)) setMessage('Archivo guardado.') })}><Icon name="export" />Guardar archivo…</button>
+            <button disabled={busy} onClick={() => attempt(async () => { if (await api.exportProfiles(chosen)) setMessage({ error: false, text: 'Archivo guardado.' }) })}><Icon name="export" />Guardar archivo…</button>
           </>
         )}
       </section>
-      {message && <p role="status">{message}</p>}
+      {message && (message.error
+        ? <p className="error" role="alert">{message.text}</p>
+        : <p className="notice success" role="status"><Icon name="success" /><span>{message.text}</span></p>)}
       <footer><button onClick={onClose}>Cerrar</button></footer>
     </div>
   )
