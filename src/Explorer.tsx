@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import * as api from './api'
 import { Icon } from './design/Icon'
 
@@ -46,6 +46,16 @@ export function Explorer({ engine, database, tables, loading, busy, onRefresh, o
     return [...groups]
   }, [tables, wanted])
   const found = routines.filter((r) => r.name.toLowerCase().includes(wanted))
+  const tree = useRef<HTMLDivElement>(null)
+
+  // Como en la lista de conexiones: Enter abre la única coincidencia y ↓ baja a la lista.
+  function onFilterKey(e: KeyboardEvent) {
+    const matches = schemas.flatMap(([, items]) => items)
+    if (e.key === 'Enter' && matches.length === 1) onOpen(matches[0])
+    else if (e.key === 'ArrowDown') tree.current?.querySelector<HTMLElement>('button, summary')?.focus()
+    else return
+    e.preventDefault()
+  }
 
   return (
     <nav aria-label="Explorador">
@@ -57,7 +67,7 @@ export function Explorer({ engine, database, tables, loading, busy, onRefresh, o
           </select>
         )}
         <div className="search">
-          <input type="search" aria-label="Filtrar objetos" placeholder="Filtrar objetos" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <input type="search" aria-label="Filtrar objetos" placeholder="Filtrar objetos" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onFilterKey} title="Enter abre la tabla si solo hay una coincidencia" />
           <button className="square" onClick={onRefresh} disabled={busy} aria-label="Actualizar" title="Actualizar"><Icon name="refresh" /></button>
         </div>
         <div className="explorer-tools">
@@ -65,7 +75,7 @@ export function Explorer({ engine, database, tables, loading, busy, onRefresh, o
           <button onClick={onAdmin} title="Administración"><Icon name="settings" />Administración</button>
         </div>
       </div>
-      <div className="tree" aria-busy={loading}>
+      <div className="tree" aria-busy={loading} ref={tree}>
         {schemas.map(([schema, items]) => (
           <section key={schema}>
             <h2 title={schema}>{schema}</h2>

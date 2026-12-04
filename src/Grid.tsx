@@ -57,8 +57,11 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
     setConflict(null)
   }
 
+  // Si otra acción ocupaba la sesión al abrir la tabla, la carga espera a que termine.
+  const started = useRef(false)
   const load = () =>
     attempt(async () => {
+      started.current = true
       try {
         setPage(await api.getPage(request))
         discard()
@@ -68,6 +71,7 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
     })
 
   useEffect(() => void load(), [filters, sort, limit, offset])
+  useEffect(() => { if (!started.current && !busy) void load() }, [busy])
   useEffect(() => onDirty(changes > 0), [changes > 0])
 
   // La fila nueva queda al final, fuera de la vista: el foco la lleva a pantalla.
@@ -154,12 +158,15 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
 
   const canEdit = (r: number, c: number) => editable && columns[c]?.editable && !deletes.includes(r)
 
-  /** `next`: se confirmó con Enter, así que se baja a la fila siguiente, como en una hoja de cálculo. */
-  function finish(value: api.Cell | undefined, next = false) {
+  /**
+   * `next`: se confirmó con Enter, así que se baja a la fila siguiente, como en una hoja de cálculo.
+   * `blur`: el foco se fue a otro control; no se le quita.
+   */
+  function finish(value: api.Cell | undefined, how: 'stay' | 'next' | 'blur' = 'stay') {
     const [r, c] = active
     if (value !== undefined) setCell(r, columns[c].name, value)
     setEditing(false)
-    requestAnimationFrame(() => move(next ? r + 1 : r, c))
+    if (how !== 'blur') requestAnimationFrame(() => move(how === 'next' ? r + 1 : r, c))
   }
 
   function toggleSort(column: string, add: boolean) {
@@ -288,7 +295,7 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
             })}
           </tbody>
         </table>
-        {!page && busy && <p className="empty">Cargando filas…</p>}
+        {!page && (busy || !started.current) && <p className="empty">Cargando filas…</p>}
         {page && all.length === 0 && <p className="empty">No hay filas{filters.length > 0 && ' con estos filtros'}.</p>}
       </div>
 
@@ -304,10 +311,10 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
           <>
             <button disabled={busy} onClick={() => { setInserts([...inserts, {}]) }}><Icon name="add" />Agregar fila</button>
             <button className="danger-quiet" disabled={busy || !all.length} title="Supr" onClick={() => toggleRow(active[0])}>
-              {active[0] >= (page?.rows.length ?? 0) ? <><Icon name="close" />Quitar fila nueva</> : deletes.includes(active[0]) ? <><Icon name="rollback" />Conservar fila {offset + active[0] + 1}</> : <><Icon name="delete" />Borrar fila {offset + active[0] + 1}</>}
+              {all.length > 0 && active[0] >= (page?.rows.length ?? 0) ? <><Icon name="close" />Quitar fila nueva</> : deletes.includes(active[0]) ? <><Icon name="rollback" />Conservar fila {offset + active[0] + 1}</> : <><Icon name="delete" />{all.length ? `Borrar fila ${offset + active[0] + 1}` : 'Borrar fila'}</>}
             </button>
             <button disabled={!changes || busy} onClick={discard}>Descartar</button>
-            <button className="primary" disabled={!changes || busy || editing} onClick={apply}>Aplicar{changes > 0 && ` (${changes})`}…</button>
+            <button className="primary" disabled={!changes || busy} onClick={apply}>Aplicar{changes > 0 && ` (${changes})`}…</button>
           </>
         )}
       </div>
@@ -315,13 +322,13 @@ export function Grid({ table, hidden, busy, attempt, ask, onDirty, onChanged, on
   )
 }
 
-function CellEditor({ value, column, onDone }: { value: api.Cell; column: api.GridColumn; onDone: (v: api.Cell | undefined, next?: boolean) => void }) {
+function CellEditor({ value, column, onDone }: { value: api.Cell; column: api.GridColumn; onDone: (v: api.Cell | undefined, how?: 'stay' | 'next' | 'blur') => void }) {
   const [text, setText] = useState(typeof value === 'string' ? value : '')
   const done = useRef(false)
-  const end = (v: api.Cell | undefined, next = false) => {
+  const end = (v: api.Cell | undefined, how: 'stay' | 'next' | 'blur' = 'stay') => {
     if (done.current) return
     done.current = true
-    onDone(v, next)
+    onDone(v, how)
   }
   // Salir sin escribir nada no debe convertir un NULL en texto vacío.
   const result = () => (value === null && text === '' ? undefined : text)
@@ -335,9 +342,9 @@ function CellEditor({ value, column, onDone }: { value: api.Cell; column: api.Gr
         spellCheck={false}
         onChange={(e) => setText(e.target.value)}
         onFocus={(e) => e.currentTarget.select()}
-        onBlur={() => end(result())}
+        onBlur={() => end(result(), 'blur')}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); end(result(), true) }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); end(result(), 'next') }
           if (e.key === 'Escape') { e.stopPropagation(); end(undefined) }
         }}
       />

@@ -33,8 +33,16 @@ export function Menu({ label, x, y, items, onClose }: Props) {
     const outside = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) onClose()
     }
+    // Un menú flotante no sobrevive a que la ventana cambie de tamaño o pierda el foco.
+    const close = () => onClose()
     addEventListener('pointerdown', outside)
-    return () => removeEventListener('pointerdown', outside)
+    addEventListener('resize', close)
+    addEventListener('blur', close)
+    return () => {
+      removeEventListener('pointerdown', outside)
+      removeEventListener('resize', close)
+      removeEventListener('blur', close)
+    }
   }, [onClose])
 
   function onKeyDown(e: KeyboardEvent) {
@@ -59,6 +67,8 @@ export function Menu({ label, x, y, items, onClose }: Props) {
           tabIndex={-1}
           disabled={item.disabled}
           className={item.danger ? 'destructive' : undefined}
+          // Un solo resaltado: el puntero mueve el foco, como en los menús del sistema.
+          onPointerMove={(e) => { if (!item.disabled) e.currentTarget.focus() }}
           onClick={() => { onClose(); item.onSelect() }}
         >
           {item.icon && <Icon name={item.icon} />}{item.label}

@@ -11,9 +11,12 @@ export function OtherConnection({ profile, other, setOther, busy, attempt, label
   const [reason, setReason] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [password, setPassword] = useState('')
+  const [failed, setFailed] = useState('')
 
   useEffect(() => {
-    api.listProfiles().then((all) => setProfiles(all.filter((p): p is api.Profile => p.target.engine === profile.target.engine))).catch(() => setProfiles([]))
+    api.listProfiles()
+      .then((all) => { setFailed(''); setProfiles(all.filter((p): p is api.Profile => p.target.engine === profile.target.engine)) })
+      .catch((e) => { setProfiles([]); setFailed(String(e)) })
   }, [profile.target.engine])
 
   const open = (typed: string | null) =>
@@ -45,6 +48,8 @@ export function OtherConnection({ profile, other, setOther, busy, attempt, label
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.name} · {api.describeTarget(p.target)}</option>)}
         </select>
       </label>
+      {failed && <p className="error" role="alert">No se pudieron leer las conexiones guardadas: {failed}</p>}
+      {!failed && profiles.length === 0 && <p className="hint">No hay conexiones de {api.ENGINES[profile.target.engine]} guardada. Créala en la pantalla de conexiones.</p>}
       {asking && (
         <>
           {reason && <p className="notice warning"><Icon name="warning" /><span>{reason}</span></p>}

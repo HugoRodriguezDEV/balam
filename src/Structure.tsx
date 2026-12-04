@@ -66,7 +66,14 @@ export function Structure(props: Props) {
 
   const load = () =>
     attempt(async () => {
-      const base = await api.getSchema()
+      setLoadFailed(false)
+      let base: api.TableSchema[]
+      try {
+        base = await api.getSchema()
+      } catch (e) {
+        setLoadFailed(true)
+        throw e
+      }
       setSaved(base)
       await show(base, changes, { ...stored(key), ...positions })
     })
@@ -74,6 +81,10 @@ export function Structure(props: Props) {
   useEffect(() => void load(), [])
   useEffect(() => onDirty(changes.length > 0), [changes.length > 0])
   useEffect(() => { if (focus) { setSelected(focus.id); setFilter('') } }, [focus])
+
+  // Lo acomodado a mano se puede recuperar después de «Acomodar».
+  const [before, setBefore] = useState<Positions | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
 
   function keep(next: Positions) {
     setPositions(next)
@@ -169,7 +180,11 @@ export function Structure(props: Props) {
         <input type="search" aria-label="Buscar tablas" placeholder="Buscar tablas" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button aria-pressed={near} disabled={!current} onClick={() => setNear(!near)}>Solo relacionadas</button>
         <button aria-pressed={list} onClick={() => setList(!list)}>Ver como lista</button>
-        <button onClick={() => keep(arrange(model))} disabled={list}>Acomodar</button>
+        {before ? (
+          <button onClick={() => { keep(before); setBefore(null) }}><Icon name="rollback" />Deshacer acomodo</button>
+        ) : (
+          <button onClick={() => { setBefore(positions); keep(arrange(model)) }} disabled={list} title="Reemplaza las posiciones; se puede deshacer">Acomodar</button>
+        )}
         <span className="push" />
         <button className="square" onClick={load} disabled={busy} aria-label="Actualizar estructura" title="Actualizar"><Icon name="refresh" /></button>
         <button disabled={list || !shown.length} onClick={() => attempt(async () => void (await save(false)))}><Icon name="export" />SVG</button>
@@ -179,7 +194,9 @@ export function Structure(props: Props) {
       </div>
       <div className={current ? 'structure-body with-detail' : 'structure-body'}>
         {saved === null ? (
-          <p className="empty">Cargando estructura…</p>
+          loadFailed && !busy
+            ? <p className="empty">No se pudo leer la estructura. <button onClick={load}><Icon name="refresh" />Reintentar</button></p>
+            : <p className="empty">Cargando estructura…</p>
         ) : saved.length === 0 && !model.length ? (
           <p className="empty">Esta base no tiene tablas. Crea la primera con «Tabla nueva».</p>
         ) : list ? (
@@ -196,6 +213,8 @@ export function Structure(props: Props) {
             ))}
             {!shown.length && <li className="empty">Ninguna tabla coincide.</li>}
           </ul>
+        ) : !shown.length ? (
+          <p className="empty">Ninguna tabla coincide.</p>
         ) : (
           <Diagram
             ref={diagram}
@@ -203,7 +222,7 @@ export function Structure(props: Props) {
             positions={positions}
             selected={selected}
             editable={editable}
-            onMove={(id, to) => keep({ ...positions, [id]: to })}
+            onMove={(id, to) => { setBefore(null); keep({ ...positions, [id]: to }) }}
             onSelect={setSelected}
             onLink={link}
           />

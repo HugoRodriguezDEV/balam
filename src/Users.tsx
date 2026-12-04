@@ -32,23 +32,24 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
     setNewRole('')
     if (p) setAccess(await api.userAccess(p))
   }
-  const load = async () => {
+  /** `name`: el recién creado, que es al que se le darán permisos enseguida. */
+  const load = async (name?: string) => {
     const all = await api.principals()
     setFound(all)
-    await show(all.list.find((p) => label(p) === selected))
+    await show(all.list.find((p) => (name ? p.name === name : label(p) === selected)))
   }
   useEffect(() => { if (engine !== 'sqlite') void attempt(load) }, [])
   if (engine === 'sqlite') return <p className="hint">SQLite no tiene usuarios: los permisos son los del archivo.</p>
 
   const change = (c: api.UserChange, title: string, done: string) =>
     attempt(async () => {
-      if (!(await confirmed(ask, title, (x) => api.changeUser(c, accepted, x)))) return
+      if (!(await confirmed(ask, title, (x) => api.changeUser(c, accepted.trim(), x)))) return
       // Las contraseñas no se quedan en memoria.
       setPassword('')
       setNext('')
       setCreating(false)
       onToast(done)
-      await load()
+      await load(c.type === 'create' ? c.name.trim() : undefined)
     })
 
   const schemas = [...new Set(tables.map((t) => t.schema))]
@@ -69,7 +70,7 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
     <div className="admin-stack wide">
       <section>
         <p className="buttons">
-          <button disabled={busy} onClick={() => attempt(load)}><Icon name="refresh" />Actualizar</button>
+          <button disabled={busy} onClick={() => attempt(() => load())}><Icon name="refresh" />Actualizar</button>
           <button disabled={busy || readOnly} aria-pressed={creating} onClick={() => setCreating(!creating)}><Icon name="add" />Nuevo usuario o rol</button>
         </p>
         {readOnly && <p className="hint">Esta conexión está en solo lectura: puedes ver los permisos, no cambiarlos.</p>}
@@ -99,6 +100,7 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
         </form>
       )}
 
+      {!found && <p className="empty">{busy ? 'Cargando…' : <>No se pudieron leer los usuarios. <button onClick={() => attempt(() => load())}><Icon name="refresh" />Reintentar</button></>}</p>}
       {found && (
         <section>
           <label>Usuario o rol
@@ -159,12 +161,13 @@ export function Users({ profile, busy, readOnly, tables, attempt, ask, onToast }
             </div>
             <p className="hint">Verás el SQL exacto antes de aplicarlo. Quitar la escritura conserva la lectura.{engine === 'postgres' && ' En un esquema o una base alcanza a las tablas que existen hoy, no a las que se creen después.'}</p>
             <p className="buttons">
-              <button className="primary" disabled={busy || readOnly}>Revisar y dar</button>
-              <button type="button" className="danger-quiet" disabled={busy || readOnly} onClick={() => grant(false)}>Revisar y quitar</button>
+              {/* Una sola acción principal: mientras se crea un usuario, esa es la principal. */}
+              <button className={creating ? undefined : 'primary'} disabled={busy || readOnly}>Revisar y dar</button>
+              <button type="button" className="danger-quiet push-right" disabled={busy || readOnly} onClick={() => grant(false)}>Revisar y quitar</button>
             </p>
           </form>
           <section>
-            <h3>Qué puede hacer ({access?.list.length ?? '…'})</h3>
+            <h3>Qué puede hacer{access ? ` (${access.list.length})` : busy ? ' (…)' : ''}</h3>
             {access?.notes.map((n) => <p key={n} className="hint">{n}</p>)}
             {access && !access.list.length && <p>No tiene permisos en esta base.</p>}
             {!!access?.list.length && (

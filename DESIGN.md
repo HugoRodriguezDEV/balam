@@ -47,6 +47,13 @@ Densa, sobria y clara: es una herramienta que se usa todo el día. Para verlo to
 - Los campos de texto recortan los espacios de los bordes antes de guardar; pegar `servidor:puerto` o una dirección del panel de Supabase se separa solo.
 - Un botón de solo icono (`button.square`) lleva `aria-label` y `title`.
 - Cada vista define sus estados: vacío, cargando, error y con datos. El error dice qué pasó y usa `role="alert"`.
+- Si una carga falla, la vista lo dice y ofrece «Reintentar»: nunca se queda en «Cargando…» ni muestra un vacío falso.
+- Un error se muestra en la pestaña donde ocurrió, no en la siguiente que abras.
+- Las etiquetas de espera («Conectando…», «Trabajando…») aparecen solo si la espera pasa de 400 ms (`useSlow`): lo rápido no parpadea.
+- Un editor en línea responde igual en toda la app: Esc cancela y Enter (o Ctrl+Enter si admite varias líneas) guarda.
+- Cuando el botón pulsado desaparece, el foco va a un lugar útil (el primer campo, la acción principal, la lista), nunca a la página.
+- Lo que se borra sin pasar por el núcleo (un favorito, el acomodo del diagrama) ofrece «Deshacer».
+- Los objetivos miden al menos 24 px, incluso los que se ven como texto (`button.link`).
 - El texto largo se recorta con puntos suspensivos y queda completo en `title`.
 
 ## Iconos

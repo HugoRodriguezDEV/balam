@@ -82,6 +82,14 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
     </span>
   )
 
+  // Con el puntero o el foco en una lista, no se redibuja: los botones no se mueven bajo el cursor.
+  const hold = {
+    onPointerEnter: () => setHolding(true),
+    onPointerLeave: () => setHolding(false),
+    onFocus: () => setHolding(true),
+    onBlur: (e: React.FocusEvent<HTMLElement>) => { if (!e.currentTarget.contains(e.relatedTarget)) setHolding(false) },
+  }
+
   return (
     <div className="admin-stack wide">
       <p className="buttons">
@@ -101,7 +109,7 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
         <section>
           <h3>Bloqueos</h3>
           {!updated ? <p className="empty">Cargando…</p> : waits.length === 0 ? <p className="hint">Nadie está esperando a nadie.</p> : (
-            <ul className="lock-tree" aria-label="Quién bloquea a quién">
+            <ul className="lock-tree" aria-label="Quién bloquea a quién" {...hold}>
               {waits.map(({ depth, session: s }) => (
                 <li key={s.id} aria-level={depth + 1} style={{ marginLeft: depth * 24 }}>
                   <p>
@@ -123,10 +131,7 @@ export function Monitor({ profile, hidden, readOnly, onToast }: SectionProps) {
           <h3>Conexiones{updated && ` (${sessions.length})`}</h3>
           <div
             className={error && updated ? 'scroll tall stale' : 'scroll tall'}
-            onPointerEnter={() => setHolding(true)}
-            onPointerLeave={() => setHolding(false)}
-            onFocus={() => setHolding(true)}
-            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setHolding(false) }}
+            {...hold}
           >
             <table className="admin-table">
               <thead><tr><th scope="col">Id</th><th scope="col">Usuario</th><th scope="col">Origen</th><th scope="col">Base</th><th scope="col">Estado</th><th scope="col">Duración</th><th scope="col">Espera</th><th scope="col">Consulta</th><th scope="col">Detener</th></tr></thead>

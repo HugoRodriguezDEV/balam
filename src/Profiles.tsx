@@ -8,6 +8,7 @@ import { EnvBadge, ENVIRONMENTS, type Environment } from './design/EnvBadge'
 import { Icon, Mark } from './design/Icon'
 import { ProfileForm } from './ProfileForm'
 import { SettingsButton } from './Settings'
+import { useSlow } from './design/useSlow'
 import { SshPrompt } from './SshPrompt'
 import { TeamDialog } from './TeamDialog'
 
@@ -71,6 +72,9 @@ export function Profiles({ onConnected }: Props) {
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState<Doing | null>(null)
   const searchBox = useRef<HTMLInputElement>(null)
+  const main = useRef<HTMLElement>(null)
+  // Adónde va el foco cuando el botón pulsado desaparece al cambiar de vista.
+  const focusNext = useRef<'form' | 'summary' | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [asking, setAsking] = useState<Asking | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -110,6 +114,18 @@ export function Profiles({ onConnected }: Props) {
       setBusy(null)
     }
   }
+
+  // El aviso puede quedar fuera de la vista en un formulario largo.
+  const noticeBox = useRef<HTMLParagraphElement>(null)
+  useEffect(() => noticeBox.current?.scrollIntoView({ block: 'nearest' }), [notice])
+  useEffect(() => {
+    const to = focusNext.current
+    if (!to) return
+    focusNext.current = null
+    const selector = to === 'form' ? 'form input:not([type=hidden]), form select' : '.summary .primary'
+    main.current?.querySelector<HTMLElement>(selector)?.focus()
+  })
+  const slow = useSlow(!!busy)
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(original) || !!password || !!sshSecret
 
@@ -160,15 +176,19 @@ export function Profiles({ onConnected }: Props) {
   const matches = (profiles ?? []).filter((p) => fold(`${p.name} ${api.describeTarget(p.target)}`).includes(fold(search.trim())))
   const pending = team?.changes.length ?? 0
   const connect = (p: api.AnyProfile) => attempt(() => open(p, null, null), 'connect')
+  /** Desde la lista: muestra la conexión (así el error sale bajo ella) y no pierde un borrador. */
+  function connectTo(p: api.AnyProfile) {
+    const go = () => { show(p); void connect(p) }
+    if (dirty) setLeaving(() => go)
+    else go()
+  }
 
   function onSearchKey(e: KeyboardEvent) {
     if (e.key !== 'Enter' || !matches.length) return
     e.preventDefault()
     // Con una sola coincidencia se conecta; con varias, se elige la primera.
-    if (matches.length === 1 && !dirty) {
-      show(matches[0])
-      connect(matches[0])
-    } else select(matches[0])
+    if (matches.length === 1) connectTo(matches[0])
+    else select(matches[0])
   }
 
   const label = { connect: 'Conectando…', test: 'Probando…', save: 'Guardando…', other: 'Trabajando…' }
@@ -203,11 +223,11 @@ export function Profiles({ onConnected }: Props) {
                         aria-current={p.id === draft.id || undefined}
                         title={`${api.describeTarget(p.target)}\nDoble clic o Enter para conectar`}
                         onClick={() => select(p)}
-                        onDoubleClick={() => connect(p)}
+                        onDoubleClick={() => connectTo(p)}
                         onKeyDown={(e) => {
                           if (e.key !== 'Enter') return
                           e.preventDefault()
-                          connect(p)
+                          connectTo(p)
                         }}
                       >
                         <Icon name={p.team ? 'users' : 'database'} /><span>{p.name}</span>
@@ -231,13 +251,13 @@ export function Profiles({ onConnected }: Props) {
         </footer>
       </aside>
 
-      <main>
+      <main ref={main}>
         {!editing && draft.id ? (
           <section className="connect summary" aria-busy={!!busy} aria-labelledby="summary-title">
             <header>
               <h1 id="summary-title" title={draft.name}>{draft.name}</h1>
-              <button type="button" onClick={() => setEditing(true)}><Icon name="edit" />Editar</button>
-              <button type="button" onClick={() => show({ ...draft, id: '', name: `${draft.name} (copia)`, team: null })}><Icon name="copy" />Duplicar</button>
+              <button type="button" onClick={() => { focusNext.current = 'form'; setEditing(true) }}><Icon name="edit" />Editar</button>
+              <button type="button" onClick={() => { focusNext.current = 'form'; show({ ...draft, id: '', name: `${draft.name} (copia)`, team: null }) }}><Icon name="copy" />Duplicar</button>
             </header>
             <dl>
               <dt>Entorno</dt><dd><EnvBadge env={draft.environment} /></dd>
@@ -248,12 +268,12 @@ export function Profiles({ onConnected }: Props) {
               <dt>Protecciones</dt>
               <dd>{[draft.read_only && 'Solo lectura', draft.critical && 'Confirma cada escritura', !draft.history && 'Sin historial'].filter(Boolean).join(' · ') || 'Ninguna'}</dd>
             </dl>
-            {notice && <p className={`notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind} /><span>{notice.text}</span></p>}
+            {notice && <p ref={noticeBox} className={`notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind} /><span>{notice.text}</span></p>}
             <footer className="actions">
               <button type="button" className="danger-quiet push-left" disabled={!!busy} onClick={() => setDeleting(true)}><Icon name="delete" />Eliminar</button>
-              <button type="button" disabled={!!busy} onClick={() => attempt(() => test(null), 'test')}>{busy === 'test' ? label.test : 'Probar conexión'}</button>
+              <button type="button" disabled={!!busy} onClick={() => attempt(() => test(null), 'test')}>{busy === 'test' && slow ? label.test : 'Probar conexión'}</button>
               <button type="button" className="primary" disabled={!!busy} onClick={() => connect(draft)}>
-                <Icon name="connect" />{busy === 'connect' ? label.connect : 'Conectar'}
+                <Icon name="connect" />{busy === 'connect' && slow ? label.connect : 'Conectar'}
               </button>
             </footer>
           </section>
@@ -279,13 +299,13 @@ export function Profiles({ onConnected }: Props) {
               remember={keep}
               onRemember={setKeep}
             />
-            {notice && <p className={`notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind} /><span>{notice.text}</span></p>}
+            {notice && <p ref={noticeBox} className={`notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind} /><span>{notice.text}</span></p>}
             <footer className="actions sticky">
               {draft.id && (
-                <button type="button" className="push-left" disabled={!!busy} onClick={() => show(original)}>Descartar cambios</button>
+                <button type="button" className="push-left" disabled={!!busy} onClick={() => { focusNext.current = 'summary'; show(original) }}>Descartar cambios</button>
               )}
               <button type="button" disabled={!!busy} onClick={(e) => e.currentTarget.form!.reportValidity() && attempt(() => test(password || null), 'test')}>
-                {busy === 'test' ? label.test : 'Probar conexión'}
+                {busy === 'test' && slow ? label.test : 'Probar conexión'}
               </button>
               <button
                 type="button"
@@ -294,12 +314,13 @@ export function Profiles({ onConnected }: Props) {
                   const saved = await save()
                   if (!saved.warning) setNotice({ kind: 'success', text: 'Conexión guardada.' })
                   if (keep) { setPassword(''); setSshSecret('') }
+                  focusNext.current = 'summary'
                   setEditing(false)
                 }, 'save')}
               >
-                {busy === 'save' ? label.save : 'Guardar'}
+                {busy === 'save' && slow ? label.save : 'Guardar'}
               </button>
-              <button className="primary" disabled={!!busy}><Icon name="connect" />{busy === 'connect' ? label.connect : 'Guardar y conectar'}</button>
+              <button className="primary" disabled={!!busy}><Icon name="connect" />{busy === 'connect' && slow ? label.connect : 'Guardar y conectar'}</button>
             </footer>
           </form>
         )}
@@ -335,7 +356,11 @@ export function Profiles({ onConnected }: Props) {
           </button>
         </footer>
       </Dialog>
-      <TeamDialog open={teamOpen} profiles={profiles ?? []} team={team} onClose={() => setTeamOpen(false)} onChanged={() => { show(blank()); void reload(); void reloadTeam() }} />
+      <TeamDialog open={teamOpen} profiles={profiles ?? []} team={team} onClose={() => setTeamOpen(false)} onChanged={() => {
+        // Refresca la conexión abierta solo si no hay nada sin guardar en ella.
+        void reload().then((all) => { if (!dirty) show(all.find((p) => p.id === draft.id) ?? blank()) })
+        void reloadTeam()
+      }} />
       <Dialog open={licenses} title="Licencias" onClose={() => setLicenses(false)}>
         <pre className="licenses" tabIndex={0}>{`Iconos: Lucide\n\n${iconLicense}\n\nIBM Plex Sans\n\n${sansLicense}\n\nJetBrains Mono\n\n${monoLicense}`}</pre>
         <footer><button data-initial-focus onClick={() => setLicenses(false)}>Cerrar</button></footer>

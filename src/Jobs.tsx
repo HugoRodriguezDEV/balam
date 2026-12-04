@@ -107,7 +107,7 @@ export function Jobs({ profile, busy, readOnly, attempt, ask, onToast }: Section
     })
   const schedule = () =>
     attempt(async () => {
-      if (!(await confirmed(ask, 'Programar la llamada', (x) => api.scheduleCall(call, x)))) return
+      if (!(await confirmed(ask, 'Programar la llamada', (x) => api.scheduleCall({ ...call, accepted: call.accepted.trim() }, x)))) return
       // La llave no se queda en memoria.
       setCall(CALL)
       setForm(null)
@@ -115,23 +115,25 @@ export function Jobs({ profile, busy, readOnly, attempt, ask, onToast }: Section
       await load()
     })
   const known = !!edge?.secrets.includes(call.secret)
+  const why = !found ? 'Espera a que se lean las tareas' : found.missing ? found.missing : undefined
 
   return (
     <div className="admin-stack wide">
       <section>
         <p className="buttons">
           <button disabled={busy} onClick={() => attempt(load)}><Icon name="refresh" />Actualizar</button>
-          <button disabled={busy || readOnly || !found || !!found.missing} aria-pressed={form === 'sql'} onClick={() => setForm(form === 'sql' ? null : 'sql')}><Icon name="add" />Nueva tarea</button>
+          <button disabled={busy || readOnly || !found || !!found.missing} title={readOnly ? 'La sesión es de solo lectura' : why} aria-pressed={form === 'sql'} onClick={() => setForm(form === 'sql' ? null : 'sql')}><Icon name="add" />Nueva tarea</button>
           {engine === 'postgres' && (
             <>
               <button disabled={busy} aria-pressed={form === 'edge'} onClick={() => attempt(async () => { setEdge(await api.edgeStatus()); setForm(form === 'edge' ? null : 'edge') })}><Icon name="function" />Llamar una Edge Function</button>
-              <button disabled={busy || !found || !!found.missing} aria-pressed={!!responses} onClick={() => attempt(async () => setResponses(responses ? null : await api.edgeResponses()))}><Icon name="history" />Respuestas HTTP</button>
+              <button disabled={busy || !found || !!found.missing} title={why} aria-pressed={!!responses} onClick={() => attempt(async () => setResponses(responses ? null : await api.edgeResponses()))}><Icon name="history" />Respuestas HTTP</button>
             </>
           )}
         </p>
         {readOnly && <p className="hint">Esta conexión está en solo lectura: puedes ver las tareas, no cambiarlas.</p>}
         {found?.missing && <p className="notice warning"><Icon name="warning" /><span>{found.missing}</span></p>}
         {found?.notes.map((n) => <p key={n} className="hint">{n}</p>)}
+        {!found && <p className="empty">{busy ? 'Cargando…' : <>No se pudieron leer las tareas. <button onClick={() => attempt(load)}><Icon name="refresh" />Reintentar</button></>}</p>}
       </section>
 
       {form === 'sql' && found && (
@@ -206,16 +208,18 @@ export function Jobs({ profile, busy, readOnly, attempt, ask, onToast }: Section
           <h3>Tareas ({found.jobs.length})</h3>
           {!found.jobs.length && <p>No hay tareas programadas.</p>}
           <ul className="differences all">
-            {found.jobs.map((j) => (
+            {found.jobs.map((j) => {
+              const title = j.name || `Sin nombre (${j.id})`
+              return (
               <li key={j.id} className="job">
-                <p><strong>{j.name || `Sin nombre (${j.id})`}</strong> <code>{j.schedule}</code> {!j.active && <span className="warn">En pausa</span>}</p>
+                <p><strong>{title}</strong> <code>{j.schedule}</code> {!j.active && <span className="warn">En pausa</span>}</p>
                 <pre tabIndex={0}>{j.command}</pre>
                 <small>{[j.database, j.owner, j.last ? `última: ${j.last}` : 'no hay registro de ejecuciones'].filter(Boolean).join(' · ')}</small>
                 <small>{j.next.length ? `Próximas (${found.zone}): ${j.next.join(', ')}` : j.active ? 'Próximas: Balam no sabe calcularlas para este horario.' : ''}</small>
                 <p className="buttons">
                   {engine !== 'mysql' && <button disabled={busy} onClick={() => attempt(async () => setRuns(runs?.job.id === j.id ? null : { job: j, list: await api.jobRuns(j) }))}><Icon name="history" />Ejecuciones</button>}
-                  <button disabled={busy || readOnly} onClick={() => change({ type: j.active ? 'pause' : 'resume', job: j }, `${j.active ? 'Pausar' : 'Reanudar'} ${j.name}`, j.active ? 'Tarea en pausa.' : 'Tarea activa.')}>{j.active ? 'Pausar' : 'Reanudar'}</button>
-                  <button className="danger-quiet push-right" disabled={busy || readOnly} onClick={() => change({ type: 'delete', job: j }, `Eliminar ${j.name}`, 'Tarea eliminada.')}><Icon name="delete" />Eliminar</button>
+                  <button disabled={busy || readOnly} onClick={() => change({ type: j.active ? 'pause' : 'resume', job: j }, `${j.active ? 'Pausar' : 'Reanudar'} ${title}`, j.active ? 'Tarea en pausa.' : 'Tarea activa.')}>{j.active ? 'Pausar' : 'Reanudar'}</button>
+                  <button className="danger-quiet push-right" disabled={busy || readOnly} onClick={() => change({ type: 'delete', job: j }, `Eliminar ${title}`, 'Tarea eliminada.')}><Icon name="delete" />Eliminar</button>
                 </p>
                 {runs?.job.id === j.id && (!runs.list.length ? <p>El servidor no guarda ejecuciones de esta tarea.</p> : (
                   <div className="scroll" tabIndex={0}>
@@ -226,7 +230,8 @@ export function Jobs({ profile, busy, readOnly, attempt, ask, onToast }: Section
                   </div>
                 ))}
               </li>
-            ))}
+              )
+            })}
           </ul>
         </section>
       )}
