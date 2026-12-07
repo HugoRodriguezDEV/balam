@@ -13,6 +13,8 @@ pub struct Table {
     pub schema: String,
     pub name: String,
     pub view: bool,
+    /// Filas según las estadísticas del servidor: aproximado y gratis. `None` si no las hay.
+    pub rows: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -137,21 +139,26 @@ impl Catalog {
     pub async fn tables(&mut self) -> Result<Vec<Table>> {
         let sql = match self.engine {
             Engine::Postgres => {
-                "SELECT n.nspname, c.relname, c.relkind IN ('v', 'm') FROM pg_class c \
+                // `reltuples` es -1 (o 0 antes de la 14) si la tabla nunca se analizó.
+                "SELECT n.nspname, c.relname, c.relkind IN ('v', 'm'), \
+                 CASE WHEN c.relkind IN ('r', 'm') AND c.reltuples >= 0 THEN c.reltuples::bigint END FROM pg_class c \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname <> 'information_schema' \
                  AND n.nspname !~ '^pg_' ORDER BY 1, 2"
             }
             Engine::Mysql => {
-                "SELECT table_schema, table_name, table_type = 'VIEW' FROM information_schema.tables \
+                "SELECT table_schema, table_name, table_type = 'VIEW', IF(table_type = 'VIEW', NULL, table_rows) \
+                 FROM information_schema.tables \
                  WHERE table_schema = DATABASE() ORDER BY 1, 2"
             }
             Engine::Mssql => {
-                "SELECT SCHEMA_NAME(schema_id), name, IIF(type = 'V', 1, 0) FROM sys.objects \
-                 WHERE type IN ('U', 'V') AND is_ms_shipped = 0 ORDER BY 1, 2"
+                "SELECT SCHEMA_NAME(o.schema_id), o.name, IIF(o.type = 'V', 1, 0), \
+                 (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0, 1) AND o.type = 'U') \
+                 FROM sys.objects o WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 ORDER BY 1, 2"
             }
             Engine::Sqlite => {
-                "SELECT 'main', name, type = 'view' FROM sqlite_master WHERE type IN ('table', 'view') \
+                // SQLite no guarda un conteo; contar filas aquí recorrería cada tabla.
+                "SELECT 'main', name, type = 'view', NULL FROM sqlite_master WHERE type IN ('table', 'view') \
                  AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY 2"
             }
         };
@@ -160,6 +167,7 @@ impl Catalog {
             .into_iter()
             .map(|mut r| Table {
                 view: matches!(r[2].as_deref(), Some("t" | "1")),
+                rows: r[3].as_deref().and_then(|n| n.parse().ok()),
                 schema: text(&mut r, 0),
                 name: text(&mut r, 1),
             })

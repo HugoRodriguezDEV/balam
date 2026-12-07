@@ -18,11 +18,16 @@ type Props = {
   onError: (e: unknown) => void
 }
 
+/** 2860 → «2.9 k»: es una estimación, no hace falta más precisión. */
+const compact = (n: number) => new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+
 const KINDS: Record<api.RoutineKind, string> = { function: 'Funciones', procedure: 'Procedimientos', trigger: 'Triggers' }
 const LIMIT = 500
 
 export function Explorer({ engine, database, tables, loading, busy, onRefresh, onDatabase, onOpen, onStructure, onAdmin, onText, onError }: Props) {
   const [filter, setFilter] = useState('')
+  // Vacío es todos. Con un solo esquema no hace falta elegir.
+  const [only, setOnly] = useState('')
   const [databases, setDatabases] = useState<string[]>([])
   const [routines, setRoutines] = useState<api.Routine[]>([])
   const [routinesError, setRoutinesError] = useState('')
@@ -34,9 +39,11 @@ export function Explorer({ engine, database, tables, loading, busy, onRefresh, o
   }, [tables])
 
   const wanted = filter.trim().toLowerCase()
+  const names = useMemo(() => [...new Set(tables.map((t) => t.schema))], [tables])
   const schemas = useMemo(() => {
     const groups = new Map<string, api.Table[]>()
     for (const t of tables) {
+      if (only && t.schema !== only) continue
       // «public.users» también encuentra la tabla.
       if (!`${t.schema}.${t.name}`.toLowerCase().includes(wanted)) continue
       const group = groups.get(t.schema)
@@ -44,7 +51,7 @@ export function Explorer({ engine, database, tables, loading, busy, onRefresh, o
       else groups.set(t.schema, [t])
     }
     return [...groups]
-  }, [tables, wanted])
+  }, [tables, wanted, only])
   const found = routines.filter((r) => r.name.toLowerCase().includes(wanted))
   const tree = useRef<HTMLDivElement>(null)
 
@@ -64,6 +71,12 @@ export function Explorer({ engine, database, tables, loading, busy, onRefresh, o
           <select aria-label="Base de datos" value={database} disabled={busy} onChange={(e) => onDatabase(e.target.value)}>
             {!databases.includes(database) && <option>{database}</option>}
             {databases.map((d) => <option key={d}>{d}</option>)}
+          </select>
+        )}
+        {names.length > 1 && (
+          <select aria-label="Esquema" value={names.includes(only) ? only : ''} onChange={(e) => setOnly(e.target.value)}>
+            <option value="">Todos los esquemas ({names.length})</option>
+            {names.map((n) => <option key={n} value={n}>Esquema {n}</option>)}
           </select>
         )}
         <div className="search">
@@ -130,7 +143,10 @@ function TableItem({ table, onOpen }: { table: api.Table; onOpen: (t: api.Table)
   return (
     <li className="table-item">
       <button className="square twist" aria-expanded={open} aria-label={`Columnas de ${table.name}`} onClick={toggle}><Icon name="expand" /></button>
-      <button onClick={() => onOpen(table)} title={`Abrir ${table.name}`}><Icon name={table.view ? 'view' : 'table'} /><span>{table.name}</span></button>
+      <button onClick={() => onOpen(table)} title={`Abrir ${table.name}${table.rows != null ? ` · unas ${table.rows.toLocaleString('es-MX')} filas, según las estadísticas del servidor` : ''}`}>
+        <Icon name={table.view ? 'view' : 'table'} /><span>{table.name}</span>
+        {table.rows != null && <small className="count" aria-label={`unas ${table.rows.toLocaleString('es-MX')} filas`}>{compact(table.rows)}</small>}
+      </button>
       {open && (
         <ul className="columns">
           {error && <li className="error">{error}</li>}

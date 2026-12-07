@@ -15,6 +15,7 @@ Un requisito solo se marca como cubierto cuando pasan **todos** sus criterios P0
 | 6 | [Administración](fase-6-administracion.md) | Respaldar, comparar, vigilar y dar permisos | XL | 3, 5 |
 | 7 | [NoSQL](fase-7-nosql.md) | Usar MongoDB y Redis en la misma app | L | 2, 4 |
 | 8 | [Edge Functions de Supabase](fase-8-edge-functions.md) | Ver y publicar funciones junto a su base | M | 2 |
+| 9 | [Navegar datos](fase-9-navegacion.md) | Seguir relaciones, editar JSON y elegir varias filas | M | 3 |
 
 El tamaño es relativo, no una fecha. La fase 4 puede ir antes que la 3 si SSH o SQL Server urgen.
 

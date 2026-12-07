@@ -68,6 +68,7 @@ export function App() {
   const [tables, setTables] = useState<api.Table[]>([])
   const [columns, setColumns] = useState<api.Column[]>([])
   const [open, setOpen] = useState<api.Table[]>([])
+  const [presets, setPresets] = useState<Record<string, { filters: api.Filter[]; n: number }>>({})
   const [tab, setTab] = useState(QUERY)
   const [dirty, setDirty] = useState<string[]>([])
   const [code, setCode] = useState('')
@@ -315,10 +316,18 @@ export function App() {
     else close()
   }
 
-  function openTable(table: api.Table) {
-    if (!open.some((t) => tabId(t) === tabId(table))) setOpen([...open, table])
-    setTab(tabId(table))
+  /** `filters`: se abre ya filtrada, como al seguir una relación. */
+  function openTable(table: api.Table, filters?: api.Filter[]) {
+    const id = tabId(table)
+    if (!open.some((t) => tabId(t) === id)) setOpen([...open, table])
+    if (filters) setPresets((all) => ({ ...all, [id]: { filters, n: (all[id]?.n ?? 0) + 1 } }))
+    setTab(id)
   }
+  function follow(to: api.Reference, value: string) {
+    const table = tables.find((t) => t.schema === to.schema && t.name === to.table) ?? { schema: to.schema, name: to.table, view: false }
+    openTable(table, [{ column: to.column, op: 'equals', value }])
+  }
+
 
   // Los atajos se registran una sola vez y siempre llaman a la versión actual.
   const latest = useRef({ run, formatCode, guard, cancel, busy, tab, closeTab })
@@ -428,7 +437,7 @@ export function App() {
         busy={busy}
         onRefresh={() => attempt(loadTables)}
         onDatabase={switchDatabase}
-        onOpen={openTable}
+        onOpen={(t) => openTable(t)}
         onStructure={() => openStructure()}
         onAdmin={() => { setAdmin(true); setTab(ADMIN) }}
         onText={addText}
@@ -561,6 +570,9 @@ export function App() {
                 onChanged={updateTx}
                 onExport={setExporting}
                 onStructure={() => openStructure(t)}
+                preset={presets[id]}
+                onFollow={follow}
+                onSql={addText}
                 onClose={() => closeTab(id)}
               />
             )

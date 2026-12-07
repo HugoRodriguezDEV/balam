@@ -55,8 +55,18 @@ import unencrypted_ from '../assets/icons/unencrypted.svg?raw'
 import users_ from '../assets/icons/users.svg?raw'
 import view_ from '../assets/icons/view.svg?raw'
 import warning_ from '../assets/icons/warning.svg?raw'
+import columns_ from '../assets/icons/columns.svg?raw'
+import follow_ from '../assets/icons/follow.svg?raw'
+import json_ from '../assets/icons/json.svg?raw'
+import next_ from '../assets/icons/next.svg?raw'
+import previous_ from '../assets/icons/previous.svg?raw'
 
 export const ICONS = {
+  columns: columns_,
+  follow: follow_,
+  json: json_,
+  next: next_,
+  previous: previous_,
   add: add_,
   backup: backup_,
   cancel: cancel_,

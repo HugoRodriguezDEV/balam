@@ -58,7 +58,8 @@ export type Connection =
   | { status: 'connected'; encrypted: boolean | null }
   | { status: 'needs-password'; reason: string | null }
 export type TableRef = { schema: string; name: string }
-export type Table = TableRef & { view: boolean }
+/** `rows`: filas según las estadísticas del servidor, aproximadas; `null` si no las hay. */
+export type Table = TableRef & { view: boolean; rows?: number | null }
 export type Column = { schema: string; table: string; name: string; kind: string; nullable: boolean }
 export type RoutineKind = 'function' | 'procedure' | 'trigger'
 export type Routine = { id: string; schema: string; name: string; signature: string; kind: RoutineKind }
@@ -77,11 +78,14 @@ export type Confirmation = { token: number; typed: string }
 export type Transaction = { state: 'none' | 'open' | 'failed'; seconds: number; manual: boolean }
 
 export type Cell = null | string | { binary: string }
-export type Op = 'equals' | 'contains' | 'greater' | 'less' | 'null' | 'not-null'
+export type Op =
+  | 'equals' | 'not-equals' | 'contains' | 'like' | 'not-like'
+  | 'greater' | 'greater-or-equals' | 'less' | 'less-or-equals' | 'in' | 'null' | 'not-null'
 export type Filter = { column: string; op: Op; value: string }
 export type Sort = { column: string; desc: boolean }
 export type PageRequest = { table: TableRef; filters: Filter[]; sort: Sort[]; limit: number; offset: number }
-export type GridColumn = { name: string; kind: string; nullable: boolean; key: boolean; editable: boolean }
+export type Reference = { schema: string; table: string; column: string }
+export type GridColumn = { name: string; kind: string; nullable: boolean; key: boolean; editable: boolean; references?: Reference | null }
 export type Page = { columns: GridColumn[]; rows: Cell[][]; more: boolean; read_only_reason: string | null }
 export type Values = Record<string, Cell>
 export type Edit =
@@ -229,6 +233,7 @@ export const setManual = (manual: boolean) => invoke<void>('set_manual', { manua
 export const commit = () => invoke<void>('commit')
 export const rollback = () => invoke<void>('rollback')
 export const getPage = (request: PageRequest) => invoke<Page>('page', { request })
+export const pageSql = (request: PageRequest) => invoke<string>('page_sql', { request })
 export const applyEdits = (table: TableRef, edits: Edit[], confirmation: Confirmation | null) =>
   invoke<Applied>('apply_edits', { table, edits, confirmation })
 export const exportData = (source: Source, format: Format) => invoke<number | null>('export_data', { source, format })

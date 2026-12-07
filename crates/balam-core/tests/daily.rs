@@ -300,10 +300,13 @@ async fn grid() {
         };
         for sql in [
             "DROP TABLE IF EXISTS \"rara's\"".to_owned(),
+            "DROP TABLE IF EXISTS nidos".to_owned(),
             "DROP TABLE IF EXISTS aves".to_owned(),
             "DROP TABLE IF EXISTS sin_llave".to_owned(),
             format!("CREATE TABLE aves (id INTEGER PRIMARY KEY, nombre VARCHAR(5), peso DECIMAL(8,2), foto {blob})"),
             "CREATE TABLE sin_llave (a INTEGER)".to_owned(),
+            // MySQL ignora REFERENCES junto a la columna: la llave va aparte.
+            "CREATE TABLE nidos (id INTEGER PRIMARY KEY, ave INTEGER, FOREIGN KEY (ave) REFERENCES aves (id))".to_owned(),
             "INSERT INTO aves (id, nombre, peso) VALUES (1, 'Tucán', 2.50), (2, '', 10), (3, NULL, 9), (4, 'a%b', 9)".to_owned(),
         ] {
             let sql = if matches!(target, Target::Mysql(_)) { sql.replace('"', "`") } else { sql };
@@ -382,10 +385,61 @@ async fn grid() {
             (filter("nombre", Op::NotNull, ""), 3),
             (filter("peso", Op::Greater, "9"), 1),
             (filter("peso", Op::Less, "9"), 1),
+            (filter("peso", Op::GreaterOrEquals, "9"), 3),
+            (filter("peso", Op::LessOrEquals, "9"), 3),
+            (filter("nombre", Op::NotEquals, "Tucán"), 2),
+            (filter("nombre", Op::Like, "a%"), 1),
+            (filter("nombre", Op::NotLike, "a%"), 2),
+            (filter("id", Op::In, " 1, 3;\n4 ,"), 3),
         ] {
             let p = s.page(&all_rows(f.clone(), vec![], 10, 0)).await.unwrap();
             assert_eq!(p.rows.len(), expected, "{target:?} {f:?}");
         }
+        assert!(
+            s.page(&all_rows(filter("id", Op::In, " , "), vec![], 10, 0))
+                .await
+                .is_err()
+        );
+
+        // «Abrir en SQL»: la misma consulta, con los valores escritos, se puede ejecutar.
+        let by_id = vec![Sort {
+            column: "id".into(),
+            desc: true,
+        }];
+        let sql = s
+            .page_sql(&all_rows(
+                filter("nombre", Op::NotEquals, "O'x"),
+                by_id,
+                2,
+                1,
+            ))
+            .await
+            .unwrap();
+        assert!(
+            sql.starts_with("SELECT * FROM") && sql.contains("'O''x'"),
+            "{sql}"
+        );
+        let r = run(&mut s, &sql).await.unwrap();
+        assert_eq!(r.rows.len(), 2, "{sql}");
+        assert_eq!(r.rows[0][0].as_deref(), Some("2"), "{sql}");
+
+        // Una llave foránea de una columna se ve como enlace a la fila de la otra tabla.
+        let nidos = PageRequest {
+            table: table("nidos"),
+            filters: vec![],
+            sort: vec![],
+            limit: 10,
+            offset: 0,
+        };
+        let p = s.page(&nidos).await.unwrap();
+        let to = p.columns[1].references.as_ref().expect("sin relación");
+        assert_eq!(
+            (to.table.as_str(), to.column.as_str()),
+            ("aves", "id"),
+            "{target:?}"
+        );
+        assert!(p.columns[0].references.is_none());
+
         let unknown = filter("id\" = 1 OR 1=1 --", Op::Null, "");
         assert!(s.page(&all_rows(unknown, vec![], 10, 0)).await.is_err());
 
@@ -498,6 +552,7 @@ async fn grid() {
             values: values(&[("a", text("1"))]),
         }];
         assert!(s.apply(&table("sin_llave"), &add, None).await.is_err());
+        run(&mut s, "DROP TABLE nidos").await.unwrap();
         run(&mut s, "DROP TABLE aves").await.unwrap();
         run(&mut s, "DROP TABLE sin_llave").await.unwrap();
 
