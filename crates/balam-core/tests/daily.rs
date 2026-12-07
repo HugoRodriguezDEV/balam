@@ -305,7 +305,8 @@ async fn grid() {
             "DROP TABLE IF EXISTS sin_llave".to_owned(),
             format!("CREATE TABLE aves (id INTEGER PRIMARY KEY, nombre VARCHAR(5), peso DECIMAL(8,2), foto {blob})"),
             "CREATE TABLE sin_llave (a INTEGER)".to_owned(),
-            "CREATE TABLE nidos (id INTEGER PRIMARY KEY, ave INTEGER REFERENCES aves (id))".to_owned(),
+            // MySQL ignora REFERENCES junto a la columna: la llave va aparte.
+            "CREATE TABLE nidos (id INTEGER PRIMARY KEY, ave INTEGER, FOREIGN KEY (ave) REFERENCES aves (id))".to_owned(),
             "INSERT INTO aves (id, nombre, peso) VALUES (1, 'Tucán', 2.50), (2, '', 10), (3, NULL, 9), (4, 'a%b', 9)".to_owned(),
         ] {
             let sql = if matches!(target, Target::Mysql(_)) { sql.replace('"', "`") } else { sql };
