@@ -36,7 +36,30 @@
 - **Administra Edge Functions de Supabase**: lista, código publicado, nombres de secretos, publicar desde una carpeta viendo las diferencias, y eliminar. Es opcional y por perfil. Todavía no se ha probado contra un proyecto real.
 - **MongoDB** en su propia vista: colecciones, índices y documentos en árbol o tabla, que se editan sin perder los tipos BSON. La consola lee la sintaxis común de `mongosh`. Acepta URI normal y `mongodb+srv`. Usa un usuario con el rol `read` cuando solo vayas a leer.
 - **Redis** (6 o posterior) en su propia vista: busca llaves con `SCAN`, ve y edita cada tipo sin perder el vencimiento, y una consola que clasifica cada comando. Redis no tiene sesión de solo lectura: además del bloqueo de Balam, usa un usuario con permisos de lectura.
+- **Desde la terminal y para asistentes de IA**: `balam-cli` usa las conexiones de la app abierta sin volver a escribir contraseñas. Ver [abajo](#desde-la-terminal).
 - **Actividad del servidor**: conexiones, quién bloquea a quién y memoria, con lo que cada motor informa. Detener otra sesión siempre se confirma y comprueba que siga siendo la misma. SQL Server solo permite cerrar la conexión.
+
+## Desde la terminal
+
+`balam-cli` habla con la app de Balam abierta: lista tus conexiones y consulta con las sesiones y contraseñas que la app ya tiene. Sirve para scripts y para que un asistente de IA (Claude Code, Cursor…) explore una base sin que le des la contraseña.
+
+1. En Balam, activa **Configuración › Terminal**. Viene apagada.
+2. Instala el CLI: descárgalo de los [releases](https://github.com/HugoRodriguezDEV/balam/releases) o compílalo con `cargo install --path crates/balam-cli`.
+
+```bash
+balam-cli list                                   # conexiones guardadas
+balam-cli tables "Mi base"                       # tablas, vistas y filas aproximadas
+balam-cli columns "Mi base" public.clientes      # columnas
+balam-cli query "Mi base" "select * from clientes limit 5"
+balam-cli --json query "Mi base" - < consulta.sql   # JSON, para scripts e IA
+```
+
+- La contraseña sale del llavero o de la que escribiste en la ventana mientras Balam siga abierto. Nunca pasa por la terminal.
+- Usar una conexión de **producción** se aprueba en la ventana, una vez por ejecución de Balam. Lo que pide confirmación (escrituras en producción, `DROP`, `DELETE` sin `WHERE`…) se confirma en la ventana; la terminal no puede confirmar sola. Una conexión de solo lectura rechaza cualquier escritura.
+- Cada llamada es completa: lo aprobado se aplica, y una transacción que no se cierra en la misma llamada se revierte.
+- Lo que ejecuta la terminal queda en el historial, para ver qué hizo una IA.
+- El canal es un socket local que solo tu usuario puede abrir (`$XDG_RUNTIME_DIR/balam/terminal.sock`; en Windows, una tubería con nombre que rechaza clientes remotos). Por ahora solo bases SQL; MongoDB y Redis siguen en la ventana.
+- Salida: `0` bien, `1` error, `2` Balam cerrado o terminal apagada, `3` rechazado en la ventana.
 
 ## Tus datos
 
@@ -49,12 +72,13 @@ Balam no tiene servidor, cuentas ni telemetría. Solo se conecta a las bases que
 | Historial (90 días por omisión) y favoritos | `library.db`, en la misma carpeta. Incluye el SQL tal como lo escribes; se puede borrar, limitar o desactivar por perfil |
 | Huellas de servidores SSH que aceptas | `~/.ssh/known_hosts`, el mismo de `ssh` |
 | Paleta elegida y posición de las tablas en los diagramas | Almacenamiento local de la ventana |
+| Si la terminal está activada | `terminal.json`, en la carpeta de los perfiles |
 
 Balam no escribe logs ni resultados en disco, salvo lo que exportas. Las sentencias que fijan contraseñas no entran al historial. Para borrar todo, elimina cada perfil desde Balam (eso quita también su contraseña) y después borra la carpeta. Los archivos de equipo incluyen nombres de servidores: guárdalos en un lugar privado.
 
 ## Lo que sigue
 
-El plan está dividido en ocho fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
+El plan está dividido en diez fases, con criterios de aceptación para cada requisito: [specs de Balam](docs/specs/README.md).
 
 ## Desarrollo
 
@@ -72,6 +96,8 @@ Sin más configuración, `cargo test` prueba solo SQLite. Para probar los servid
 | Carpeta | Contenido |
 |---|---|
 | `crates/balam-core` | Conexiones, consultas y esquema; no depende de la interfaz |
+| `crates/balam-terminal` | El canal entre `balam-cli` y la app |
+| `crates/balam-cli` | `balam-cli` |
 | `src-tauri` | App de escritorio |
 | `src` | Interfaz en React |
 

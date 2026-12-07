@@ -11,6 +11,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 balam-core = { path = "../crates/balam-core" }
+balam-terminal = { path = "../crates/balam-terminal", features = ["server"] }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 tokio.workspace = true
 serde.workspace = true

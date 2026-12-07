@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/balam-core", "src-tauri"]
+members = ["crates/balam-core", "crates/balam-terminal", "crates/balam-cli", "src-tauri"]
 # `cargo test` funciona sin las librerías de sistema que pide Tauri.
-default-members = ["crates/balam-core"]
+default-members = ["crates/balam-core", "crates/balam-terminal", "crates/balam-cli"]
 
 [workspace.package]
 version = "0.1.0"

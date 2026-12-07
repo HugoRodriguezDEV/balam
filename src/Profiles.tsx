@@ -9,7 +9,6 @@ import { Icon, Mark } from './design/Icon'
 import { ProfileForm } from './ProfileForm'
 import { SettingsButton } from './Settings'
 import { useSlow } from './design/useSlow'
-import { SshPrompt } from './SshPrompt'
 import { TeamDialog } from './TeamDialog'
 
 const blank = (): api.AnyProfile => ({
@@ -326,7 +325,6 @@ export function Profiles({ onConnected }: Props) {
         )}
       </main>
 
-      <SshPrompt />
       <PasswordDialog asking={asking} onClose={() => setAsking(null)} />
       <Dialog open={!!leaving} title="Hay cambios sin guardar" onClose={() => setLeaving(null)}>
         <p>Los cambios de “{draft.name || 'la conexión nueva'}” se perderán si sigues.</p>
@@ -382,7 +380,7 @@ function PasswordDialog({ asking, onClose }: { asking: Asking | null; onClose: (
       >
         {asking && <p className="confirm-target"><EnvBadge env={asking.profile.environment} /><code>{api.describeTarget(asking.profile.target)}</code></p>}
         {asking?.reason && <p className="notice warning"><Icon name="warning" /><span>{asking.reason}</span></p>}
-        <label>Se usará solo para esta conexión<input data-initial-focus name="password" type="password" /></label>
+        <label>No se guarda en disco; se olvida al cerrar Balam<input data-initial-focus name="password" type="password" /></label>
         <footer>
           <button type="button" onClick={onClose}>Cancelar</button>
           <button className="primary">Continuar</button>
