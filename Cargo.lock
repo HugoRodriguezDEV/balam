@@ -367,13 +367,23 @@ name = "balam"
 version = "0.1.0"
 dependencies = [
  "balam-core",
+ "balam-terminal",
  "dirs",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "balam-cli"
+version = "0.1.0"
+dependencies = [
+ "balam-terminal",
+ "serde_json",
 ]
 
 [[package]]
@@ -405,6 +415,17 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+]
+
+[[package]]
+name = "balam-terminal"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

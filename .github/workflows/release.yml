@@ -25,8 +25,13 @@ jobs:
       - run: rustup update stable && rustup default stable
       - run: npm ci
       - run: npm run tauri build
-      - name: Revisar rutas personales en el binario
-        run: scripts/check-paths.sh target/release/balam$([ "$RUNNER_OS" = Windows ] && echo .exe)
+      - name: balam-cli, con un nombre por sistema
+        run: |
+          cargo build --release --locked -p balam-cli
+          ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          mkdir -p cli && cp "target/release/balam-cli$ext" "cli/balam-cli-$RUNNER_OS$ext"
+      - name: Revisar rutas personales en los binarios
+        run: scripts/check-paths.sh target/release/balam$([ "$RUNNER_OS" = Windows ] && echo .exe) cli/*
       - uses: actions/upload-artifact@v4
         with:
           name: balam-${{ runner.os }}
@@ -38,6 +43,7 @@ jobs:
             target/release/bundle/**/*.msi
             target/release/bundle/**/*-setup.exe
             target/release/bundle/**/*.dmg
+            cli/*
   draft:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

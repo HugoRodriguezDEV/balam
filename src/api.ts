@@ -218,6 +218,15 @@ export const connect = (id: string, password: string | null, sshSecret: string |
   invoke<Connection>('connect', { id, password, sshSecret })
 export const onPrompt = (handler: (asked: Asked) => void) => listen<Asked>('ssh-prompt', (e) => handler(e.payload))
 export const answerPrompt = (id: number, answers: string[] | null) => invoke<void>('answer_prompt', { id, answers })
+
+/** balam-cli: lo que la terminal pide y una persona decide aquí. */
+export type TerminalAsk = { id: number; profile: Profile; question: Question | null }
+export type TerminalStatus = { enabled: boolean; address: string; problem: string | null }
+export const onTerminalAsk = (handler: (asked: TerminalAsk) => void) => listen<TerminalAsk>('terminal-ask', (e) => handler(e.payload))
+/** `null` rechaza; si no, lo escrito para confirmar (vacío si no se pide). */
+export const answerTerminal = (id: number, typed: string | null) => invoke<void>('answer_terminal', { id, typed })
+export const terminalStatus = () => invoke<TerminalStatus>('terminal_status')
+export const setTerminal = (enabled: boolean) => invoke<TerminalStatus>('set_terminal', { enabled })
 export const testConnection = (profile: AnyProfile, password: string | null, sshSecret: string | null) =>
   invoke<Connection>('test_connection', { profile, password, sshSecret })
 export const disconnect = () => invoke<void>('disconnect')

@@ -1,0 +1,11 @@
+[package]
+name = "balam-cli"
+description = "Usa desde la terminal las conexiones de la app de Balam abierta"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+balam-terminal = { path = "../balam-terminal" }
+serde_json = "1"

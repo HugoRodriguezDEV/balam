@@ -91,6 +91,7 @@ jobs:
           BALAM_TEST_MYSQL_PORT: 3308
           BALAM_TEST_TOOLS: ${{ runner.temp }}/tools8
       - run: cargo build --locked -p balam --features tauri/custom-protocol
+      - run: cargo build --locked -p balam-cli && scripts/check-paths.sh target/debug/balam-cli
       - run: scripts/headless-backup.sh target/debug/balam
       - run: xvfb-run dbus-run-session scripts/check-network.sh target/debug/balam
       - run: scripts/check-paths.sh target/debug/balam

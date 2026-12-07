@@ -487,3 +487,10 @@ button.follow:hover { color: var(--accent); }
 .json-editor footer .hint, .json-editor footer .failed { font: var(--text-xs) var(--mono); }
 
 .tree .count { margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
+
+/* Configuración › Terminal */
+.terminal-setting { display: grid; gap: 6px; margin-top: var(--space-4); }
+.terminal-setting legend { padding: 0; margin-bottom: 4px; color: var(--muted); }
+.terminal-setting code { font: var(--text-xs) var(--mono); }
+.terminal-ask { display: grid; gap: var(--space-2); }
+.terminal-ask code, .terminal-setting code { white-space: nowrap; }

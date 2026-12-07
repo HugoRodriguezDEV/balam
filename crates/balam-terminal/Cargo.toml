@@ -1,0 +1,23 @@
+[package]
+name = "balam-terminal"
+description = "Cómo habla balam-cli con la app de Balam abierta"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Solo la app atiende; el CLI solo llama y no necesita tokio.
+server = ["dep:tokio"]
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+tokio = { workspace = true, features = ["net", "io-util"], optional = true }
+
+[target.'cfg(not(windows))'.dependencies]
+dirs = "7"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "rt-multi-thread", "macros", "time"] }
+tempfile = "3"

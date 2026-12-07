@@ -40,6 +40,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, oneshot};
 
+mod terminal;
+use terminal::Terminal;
+
 type Reply<T> = Result<T, String>;
 type Profiles = Arc<StdMutex<Store>>;
 
@@ -246,10 +249,13 @@ async fn save_profile(
     password: Option<String>,
     ssh_secret: Option<String>,
     store: State<'_, Profiles>,
+    terminal: State<'_, Terminal>,
 ) -> Reply<Saved> {
     if profile.id.is_empty() {
         profile.id = uuid::Uuid::new_v4().to_string();
     }
+    // Puede que cambie el servidor: la terminal vuelve a abrir con lo nuevo.
+    terminal.forget(&profile.id).await;
     with_store(&store, move |s| {
         let mut warning = s.save(profile.clone(), password.as_deref())?;
         if let Some(secret) = ssh_secret.filter(|s| !s.is_empty())
@@ -269,7 +275,9 @@ async fn delete_profile(
     id: String,
     store: State<'_, Profiles>,
     shelf: State<'_, Shelf>,
+    terminal: State<'_, Terminal>,
 ) -> Reply<Option<String>> {
+    terminal.forget(&id).await;
     if let Some(library) = shelf.lock().await.as_mut() {
         library.forget_profile(&id).await.map_err(text)?;
     }
@@ -715,6 +723,7 @@ async fn connect(
     let profile = with_store(&store, move |s| Ok(s.get(&id).cloned()))
         .await?
         .ok_or("El perfil ya no existe")?;
+    let typed = password.clone();
     let password = match find_password(&profile, password, &store).await {
         Ok(p) => p,
         Err(reason) => return Ok(Connection::NeedsPassword { reason }),
@@ -739,6 +748,10 @@ async fn connect(
         return Ok(Connection::Connected { encrypted });
     }
     let mut session = open_session(&app, &store, &profile, &password, ssh_secret, guard).await?;
+    // Ya funcionó: la terminal puede usarla sin pedirla otra vez mientras Balam siga abierto.
+    if let Some(typed) = typed {
+        app.state::<Terminal>().remember(&profile.id, &typed);
+    }
     let encrypted = session.encrypted().await.map_err(text)?;
     let _ = window.set_title(&title(&profile));
     current.adopt(&session).await?;
@@ -1641,8 +1654,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Current::default())
         .manage(Prompts::default())
+        .manage(Terminal::default())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
+            app.state::<Terminal>().load(&dir);
+            terminal::start(app.handle());
             let path = dir.join("profiles.json");
             let store = Store::open(&path, Box::new(Keychain))
                 .map_err(|e| format!("No se pudo leer {}: {e}", path.display()))?;
@@ -1754,7 +1770,10 @@ fn main() {
             export_profiles,
             team,
             set_team_file,
-            apply_change
+            apply_change,
+            terminal::answer_terminal,
+            terminal::terminal_status,
+            terminal::set_terminal
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar Balam");
