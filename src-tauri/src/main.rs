@@ -943,6 +943,11 @@ async fn page(request: PageRequest, current: State<'_, Current>) -> Reply<Page> 
 }
 
 #[tauri::command]
+async fn page_sql(request: PageRequest, current: State<'_, Current>) -> Reply<String> {
+    session!(current, s => s.page_sql(&request).await)
+}
+
+#[tauri::command]
 async fn apply_edits(
     table: TableRef,
     edits: Vec<Edit>,
@@ -1669,6 +1674,7 @@ fn main() {
             commit,
             rollback,
             page,
+            page_sql,
             apply_edits,
             export_data,
             export_tables,

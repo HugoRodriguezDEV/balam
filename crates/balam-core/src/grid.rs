@@ -25,11 +25,27 @@ pub struct TableRef {
 #[serde(rename_all = "kebab-case")]
 pub enum Op {
     Equals,
+    NotEquals,
     Contains,
+    /// El patrón tal como se escribe: `%` y `_` son comodines.
+    Like,
+    NotLike,
     Greater,
+    GreaterOrEquals,
     Less,
+    LessOrEquals,
+    /// Varios valores separados por coma, punto y coma o salto de línea.
+    In,
     Null,
     NotNull,
+}
+
+/// Columna a la que apunta una llave foránea de una sola columna.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reference {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +82,8 @@ pub struct GridColumn {
     pub key: bool,
     /// Los tipos binarios y las columnas calculadas no se editan como texto.
     pub editable: bool,
+    /// Solo en `page`: a qué fila de otra tabla apunta su valor.
+    pub references: Option<Reference>,
     #[serde(skip)]
     pub(crate) binary: bool,
     /// Tipo sin longitud: convertir a `varchar(3)` recortaría el texto sin avisar.
@@ -494,6 +512,7 @@ impl Session {
                 nullable: yes(&r[2]),
                 key: yes(&r[3]),
                 editable: yes(&r[4]) && !yes(&r[5]),
+                references: None,
                 binary: yes(&r[5]),
                 cast: r[6].clone().unwrap_or_default(),
             })
@@ -560,39 +579,7 @@ impl Session {
             list.join(", "),
             table_name(&q.table, e)
         ));
-        for (i, f) in q.filters.iter().enumerate() {
-            let c = find(&f.column)?;
-            let name = quote(&c.name, e);
-            s.push(if i == 0 { " WHERE " } else { " AND " });
-            let value = Some(f.value.clone());
-            match f.op {
-                Op::Null => s.push(&format!("{name} IS NULL")),
-                Op::NotNull => s.push(&format!("{name} IS NOT NULL")),
-                Op::Contains => {
-                    let escaped = f
-                        .value
-                        .replace('!', "!!")
-                        .replace('%', "!%")
-                        .replace('_', "!_");
-                    // SQL Server también usa `[a-z]` como comodín.
-                    let escaped = match e {
-                        Engine::Mssql => escaped.replace('[', "!["),
-                        _ => escaped,
-                    };
-                    let like = if e == Engine::Postgres {
-                        "ILIKE"
-                    } else {
-                        "LIKE"
-                    };
-                    s.push(&format!("{} {like} ", as_text(c, e)))
-                        .text(Some(format!("%{escaped}%")))
-                        .push(" ESCAPE '!'")
-                }
-                Op::Equals => compare(&mut s, c, "=", value),
-                Op::Greater => compare(&mut s, c, ">", value),
-                Op::Less => compare(&mut s, c, "<", value),
-            };
-        }
+        conditions(&mut s, &q.filters, columns)?;
         // Con `t.`: sin él, ORDER BY usaría la columna ya convertida a texto.
         let source = |name: &str| format!("t.{}", quote(name, e));
         let mut order = Vec::new();
@@ -644,8 +631,118 @@ impl Session {
         Ok(s)
     }
 
-    pub async fn page(&mut self, q: &PageRequest) -> Result<Page> {
+    /// La misma página como SQL para el editor: `SELECT *`, con los valores escritos.
+    pub async fn page_sql(&mut self, q: &PageRequest) -> Result<String> {
+        let e = self.target().engine();
         let columns = self.describe(&q.table).await?;
+        let mut s = Stmt::new(e);
+        s.push(&format!("SELECT * FROM {}", table_name(&q.table, e)));
+        conditions(&mut s, &q.filters, &columns)?;
+        let mut order = Vec::new();
+        for o in &q.sort {
+            let direction = if o.desc { " DESC" } else { "" };
+            order.push(format!(
+                "{}{direction}",
+                quote(&find(&columns, &o.column)?.name, e)
+            ));
+        }
+        let (limit, offset) = (q.limit, q.offset);
+        match e {
+            // SQL Server pide ORDER BY para paginar.
+            Engine::Mssql => {
+                let order = if order.is_empty() {
+                    "(SELECT NULL)".to_owned()
+                } else {
+                    order.join(", ")
+                };
+                s.push(&format!(
+                    " ORDER BY {order} OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
+                ));
+            }
+            _ => {
+                if !order.is_empty() {
+                    s.push(" ORDER BY ").push(&order.join(", "));
+                }
+                s.push(&format!(" LIMIT {limit}"));
+                if offset > 0 {
+                    s.push(&format!(" OFFSET {offset}"));
+                }
+            }
+        }
+        Ok(s.preview())
+    }
+
+    /// Llaves foráneas de una sola columna: columna → a dónde apunta.
+    async fn references(&mut self, t: &TableRef) -> Result<Vec<(String, Reference)>> {
+        let e = self.target().engine();
+        let (schema, name) = (literal(&t.schema, e), literal(&t.name, e));
+        let sql = match e {
+            Engine::Postgres => format!(
+                "SELECT a.attname, rn.nspname, rc.relname, ra.attname FROM pg_constraint k \
+                 JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_class rc ON rc.oid = k.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
+                 JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1] \
+                 JOIN pg_attribute ra ON ra.attrelid = k.confrelid AND ra.attnum = k.confkey[1] \
+                 WHERE k.contype = 'f' AND cardinality(k.conkey) = 1 AND n.nspname = {schema} AND c.relname = {name} \
+                 ORDER BY k.conname"
+            ),
+            Engine::Mysql => format!(
+                "SELECT k.column_name, k.referenced_table_schema, k.referenced_table_name, k.referenced_column_name \
+                 FROM information_schema.key_column_usage k WHERE k.table_schema = {schema} AND k.table_name = {name} \
+                 AND k.referenced_table_name IS NOT NULL AND (SELECT COUNT(*) FROM information_schema.key_column_usage o \
+                 WHERE o.constraint_schema = k.constraint_schema AND o.table_name = k.table_name \
+                 AND o.constraint_name = k.constraint_name) = 1 ORDER BY k.constraint_name"
+            ),
+            Engine::Mssql => format!(
+                "SELECT pc.name, SCHEMA_NAME(r.schema_id), r.name, rc.name FROM sys.foreign_key_columns k \
+                 JOIN sys.objects o ON o.object_id = k.parent_object_id \
+                 JOIN sys.columns pc ON pc.object_id = k.parent_object_id AND pc.column_id = k.parent_column_id \
+                 JOIN sys.objects r ON r.object_id = k.referenced_object_id \
+                 JOIN sys.columns rc ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id \
+                 WHERE SCHEMA_NAME(o.schema_id) = {schema} AND o.name = {name} AND (SELECT COUNT(*) \
+                 FROM sys.foreign_key_columns x WHERE x.constraint_object_id = k.constraint_object_id) = 1 \
+                 ORDER BY k.constraint_object_id"
+            ),
+            // Sin columna de destino, la relación apunta a la llave primaria.
+            Engine::Sqlite => format!(
+                "SELECT f.\"from\", 'main', f.\"table\", COALESCE(f.\"to\", \
+                 (SELECT p.name FROM pragma_table_info(f.\"table\") p WHERE p.pk = 1)) \
+                 FROM pragma_foreign_key_list({name}) f WHERE f.id IN \
+                 (SELECT id FROM pragma_foreign_key_list({name}) GROUP BY id HAVING COUNT(*) = 1) ORDER BY f.id"
+            ),
+        };
+        let rows = self.conn.fetch(&sql, usize::MAX).await?.rows;
+        Ok(rows
+            .into_iter()
+            .filter_map(|r| {
+                let [Some(from), Some(schema), Some(table), Some(column)] =
+                    <[_; 4]>::try_from(r).ok()?
+                else {
+                    return None;
+                };
+                Some((
+                    from,
+                    Reference {
+                        schema,
+                        table,
+                        column,
+                    },
+                ))
+            })
+            .collect())
+    }
+
+    pub async fn page(&mut self, q: &PageRequest) -> Result<Page> {
+        let mut columns = self.describe(&q.table).await?;
+        // Sin permiso para leer el catálogo, la tabla se ve igual, solo sin enlaces.
+        for (from, to) in self.references(&q.table).await.unwrap_or_default() {
+            if let Some(c) = columns
+                .iter_mut()
+                .find(|c| c.name == from && c.references.is_none())
+            {
+                c.references = Some(to);
+            }
+        }
         let is_table = self.is_table(&q.table).await?;
         // Una fila de más dice si hay otra página.
         let s = self.build(q, &columns, is_table, Some(u64::from(q.limit) + 1))?;
@@ -802,6 +899,100 @@ impl Session {
         }
         Ok(None)
     }
+}
+
+fn find<'a>(columns: &'a [GridColumn], name: &str) -> Result<&'a GridColumn> {
+    columns
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| Error::Other(format!("No existe la columna {name}.")))
+}
+
+/// `WHERE` con todos los filtros. Los valores siempre viajan como parámetros.
+fn conditions(s: &mut Stmt, filters: &[Filter], columns: &[GridColumn]) -> Result<()> {
+    let e = s.engine;
+    for (i, f) in filters.iter().enumerate() {
+        let c = find(columns, &f.column)?;
+        let name = quote(&c.name, e);
+        s.push(if i == 0 { " WHERE " } else { " AND " });
+        let value = Some(f.value.clone());
+        // SQL Server también usa `[a-z]` como comodín.
+        let like = |s: &mut Stmt, not: bool, pattern: String, escape: bool| {
+            let op = match (e, not) {
+                (Engine::Postgres, false) if escape => "ILIKE",
+                (_, false) => "LIKE",
+                (_, true) => "NOT LIKE",
+            };
+            s.push(&format!("{} {op} ", as_text(c, e)))
+                .text(Some(pattern));
+            if escape {
+                s.push(" ESCAPE '!'");
+            }
+        };
+        match f.op {
+            Op::Null => {
+                s.push(&format!("{name} IS NULL"));
+            }
+            Op::NotNull => {
+                s.push(&format!("{name} IS NOT NULL"));
+            }
+            Op::Contains => {
+                let escaped = f
+                    .value
+                    .replace('!', "!!")
+                    .replace('%', "!%")
+                    .replace('_', "!_");
+                let escaped = match e {
+                    Engine::Mssql => escaped.replace('[', "!["),
+                    _ => escaped,
+                };
+                like(s, false, format!("%{escaped}%"), true);
+            }
+            Op::Like => like(s, false, f.value.clone(), false),
+            Op::NotLike => like(s, true, f.value.clone(), false),
+            Op::Equals => {
+                compare(s, c, "=", value);
+            }
+            Op::NotEquals => {
+                compare(s, c, "<>", value);
+            }
+            Op::Greater => {
+                compare(s, c, ">", value);
+            }
+            Op::GreaterOrEquals => {
+                compare(s, c, ">=", value);
+            }
+            Op::Less => {
+                compare(s, c, "<", value);
+            }
+            Op::LessOrEquals => {
+                compare(s, c, "<=", value);
+            }
+            Op::In => {
+                let values: Vec<_> = f
+                    .value
+                    .split([',', ';', '\n'])
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .collect();
+                if values.is_empty() {
+                    return Err(Error::Other(format!(
+                        "Escribe al menos un valor para {}, separados por coma.",
+                        c.name
+                    )));
+                }
+                s.push(&format!("{name} IN ("));
+                for (j, v) in values.iter().enumerate() {
+                    if j > 0 {
+                        s.push(", ");
+                    }
+                    s.value(Some((*v).to_owned()), &c.cast);
+                }
+                s.push(")");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn compare<'a>(s: &'a mut Stmt, c: &GridColumn, op: &str, value: Option<String>) -> &'a mut Stmt {

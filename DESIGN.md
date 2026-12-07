@@ -56,6 +56,13 @@ Densa, sobria y clara: es una herramienta que se usa todo el día. Para verlo to
 - Los objetivos miden al menos 24 px, incluso los que se ven como texto (`button.link`).
 - El texto largo se recorta con puntos suspensivos y queda completo en `title`.
 
+### Cuadrícula
+- Cada condición del filtro muestra su símbolo SQL junto al nombre, para quien ya sabe SQL.
+- Lo que la cuadrícula muestra se puede llevar al editor («Abrir en SQL»); nunca hay una consulta escondida.
+- Una llave foránea se ve como enlace: la flecha aparece tenue y se aviva al pasar o enfocar; `Ctrl+Enter` la sigue desde el teclado.
+- Con filas elegidas, Supr y el botón de borrar actúan sobre ellas; sin elegir, sobre la fila activa.
+- Las columnas ocultas y otras preferencias de vista se guardan solo en este equipo.
+
 ## Iconos
 - Cuadrícula de 24, trazo de 2 y `currentColor`. El nombre describe el concepto (`rollback`), no el dibujo.
 - Se usan con `<Icon name="table" />`. Son decorativos: el significado va en texto.

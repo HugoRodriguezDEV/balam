@@ -244,7 +244,7 @@ button.link { height: auto; min-height: 24px; padding: 0; justify-self: start; b
 /* Diálogo */
 dialog .choices label { display: grid; gap: 0; color: var(--text); }
 dialog .choices { margin-bottom: var(--space-4); }
-dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 dialog::backdrop { background: var(--scrim); }
 dialog h2 { font-size: 16px; font-weight: 600; margin-bottom: var(--space-3); }
 dialog form, dialog label { display: grid; gap: var(--space-3); }
@@ -437,3 +437,53 @@ button.quiet { background: none; border-color: transparent; }
 .admin-nav > .square { align-self: center; margin: 0 var(--space-2); }
 .push-right { margin-left: auto; }
 .stale { opacity: 0.6; }
+
+/* Navegador de datos: paginador, filtros con símbolo, columnas, selección, relaciones y JSON */
+.pager { display: inline-flex; align-items: center; gap: 4px; }
+.pager input { width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
+.grid-bar.filters > .filter { flex-basis: 100%; }
+.filter { align-items: center; }
+.filter .where { min-width: 44px; color: var(--muted); font-size: var(--text-xs); text-align: right; }
+.filter option { font-family: var(--mono); }
+
+.columns-menu { position: relative; }
+.popover {
+  position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; display: grid; gap: 2px;
+  min-width: 220px; max-width: 320px; max-height: 360px; overflow: auto; padding: var(--space-2);
+  background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.popover .check { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px; color: var(--text); }
+.popover .check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popover .check small { margin-left: auto; color: var(--muted); font: var(--text-xs) var(--mono); }
+.popover .link { justify-self: start; margin-top: 4px; }
+
+/* La casilla de elegir se queda fija junto al número de fila. */
+th.pick, td.pick { position: sticky; left: 0; z-index: 1; width: 32px; min-width: 32px; padding: 0; text-align: center; background: var(--panel); }
+th.pick { z-index: 3; }
+.pick input { width: 16px; height: 16px; margin: 4px; vertical-align: middle; cursor: pointer; }
+.pick + .number { left: 32px; }
+tr.picked td:not(.pick) { background: var(--selection); }
+th .sorted { color: var(--accent); font-variant-numeric: tabular-nums; }
+th .sortable { display: inline-flex; opacity: 0; }
+th:hover .sortable, th button:focus-visible .sortable { opacity: 0.6; }
+
+/* La flecha de la llave foránea aparece al pasar o enfocar; siempre se puede usar con Ctrl+Enter. */
+td.linked { position: relative; padding-right: 30px; }
+td.linked .value { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+button.follow {
+  position: absolute; top: 50%; right: 2px; width: 24px; height: 24px; padding: 0; transform: translateY(-50%);
+  justify-content: center; background: none; border: 0; color: var(--muted); opacity: 0.4;
+}
+td.linked:hover button.follow, td.linked:focus button.follow { opacity: 1; }
+button.follow:hover { color: var(--accent); }
+
+.json-anchor { display: block; height: 100%; }
+.json-editor {
+  position: fixed; z-index: 10; display: grid; width: min(620px, calc(100vw - 16px));
+  background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  overflow: hidden; white-space: normal;
+}
+.json-editor footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-top: 1px solid var(--border); }
+.json-editor footer .hint, .json-editor footer .failed { font: var(--text-xs) var(--mono); }
+
+.tree .count { margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }

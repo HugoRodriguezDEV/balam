@@ -19,6 +19,7 @@
 - Comparte conexiones con tu equipo en un archivo sin usuarios ni contraseñas.
 - **Explora** bases, tablas, vistas, columnas, funciones, procedimientos y triggers.
 - **Cuadrícula editable**: filtra y ordena en el servidor; los cambios se revisan como SQL y se aplican todos o ninguno. Si otra persona cambió la fila, no la pisa.
+- **Navegar datos**: sigue llaves foráneas a la fila relacionada, edita JSON con resaltado, elige varias filas, oculta columnas y lleva cualquier vista filtrada al editor con «Abrir en SQL».
 - **Editor SQL** con autocompletado de tablas, columnas y alias, formato, historial por entorno y favoritos. `Ctrl/Cmd + Enter` ejecuta, `Esc` cancela.
 - **Transacciones** automáticas o manuales, con aviso de la que sigue abierta.
 - **Diagrama entidad-relación** con búsqueda, posiciones guardadas y exportación a SVG y PNG. La lista equivalente se usa con teclado.
