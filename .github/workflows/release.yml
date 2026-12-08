@@ -25,11 +25,16 @@ jobs:
       - run: rustup update stable && rustup default stable
       - run: npm ci
       - run: npm run tauri build
+      # Sin firma, macOS dice que la app «está dañada». La firma ad hoc no evita el aviso
+      # de desarrollador no identificado, pero deja abrirla; aquí se comprueba que quedó.
+      - if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/Balam.app
       - name: balam-cli, con un nombre por sistema
         run: |
           cargo build --release --locked -p balam-cli
           ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           mkdir -p cli && cp "target/release/balam-cli$ext" "cli/balam-cli-$RUNNER_OS$ext"
+          if [ "$RUNNER_OS" = macOS ]; then codesign --force -s - cli/balam-cli-macOS && codesign --verify cli/balam-cli-macOS; fi
       - name: Revisar rutas personales en los binarios
         run: scripts/check-paths.sh target/release/balam$([ "$RUNNER_OS" = Windows ] && echo .exe) cli/*
       - uses: actions/upload-artifact@v4
