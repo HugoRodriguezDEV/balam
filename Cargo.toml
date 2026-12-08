@@ -5,7 +5,7 @@ members = ["crates/balam-core", "crates/balam-terminal", "crates/balam-cli", "sr
 default-members = ["crates/balam-core", "crates/balam-terminal", "crates/balam-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/HugoRodriguezDEV/balam"

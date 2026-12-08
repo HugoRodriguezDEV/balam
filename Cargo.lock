@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "balam"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "balam-core",
  "balam-terminal",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "balam-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "balam-terminal",
  "serde_json",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "balam-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bson",
  "calamine",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "balam-terminal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "serde",
